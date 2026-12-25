@@ -9,6 +9,7 @@ import {
   ensureDaemon,
   probeDaemon,
   stopDaemon,
+  watchUntilCues,
   writeDaemonMeta,
 } from "./server/daemon.ts";
 import { createAgentcueMcpServer } from "./server/mcp.ts";
@@ -111,7 +112,7 @@ function parseArgs(argv: string[]): ParsedFlags {
       result.sessionId = argv[++i];
     } else if (arg === "--timeout") {
       const n = Number(argv[++i]);
-      if (!Number.isFinite(n) || n <= 0) {
+      if (!Number.isFinite(n) || n < 0) {
         throw new Error(`Invalid timeout: ${argv[i]}`);
       }
       result.timeoutMs = n;
@@ -157,7 +158,7 @@ function printHelp() {
     agentcue stop                        Stop the background daemon
     agentcue list [--status open|all]    List Cues from the daemon
     agentcue get <cueId>                 Print full DOM & source context for a Cue
-    agentcue watch [--timeout 30000]     Wait for new pending Cues
+    agentcue watch [--timeout 30000|0]   Wait for new pending Cues (0 = indefinite)
     agentcue ack <cueId> [--pins ...]    Mark Cue / Pins as acknowledged
     agentcue resolve <cueId> [--summary] Mark Cue / Pins as resolved
     agentcue dismiss <cueId> [--reason]  Mark Cue / Pins as dismissed
@@ -381,18 +382,41 @@ async function main() {
 
     case "watch": {
       const client = await getReadyClient(flags);
-      const cues = await client.watchCues({
-        origin: flags.origin,
-        projectRoot: flags.projectRoot,
-        sessionId: flags.sessionId,
-        timeoutMs: flags.timeoutMs ?? 30_000,
-      });
-      if (flags.json) {
-        console.log(JSON.stringify({ cues, timedOut: cues.length === 0 }, null, 2));
-      } else if (cues.length === 0) {
-        console.log("No new Cues arrived before timeout.");
-      } else {
-        console.log(cues.map((c) => formatCuePrompt(c)).join("\n---\n\n"));
+      const controller = new AbortController();
+      const onSignal = () => controller.abort();
+      process.once("SIGINT", onSignal);
+      process.once("SIGTERM", onSignal);
+      try {
+        const cues = await watchUntilCues(client, {
+          origin: flags.origin,
+          projectRoot: flags.projectRoot,
+          sessionId: flags.sessionId,
+          timeoutMs: flags.timeoutMs ?? 30_000,
+          signal: controller.signal,
+          onReconnect: flags.noAutoStart
+            ? undefined
+            : async () => {
+                await ensureDaemon({
+                  host: flags.host,
+                  port: flags.port,
+                  token,
+                  stateFile: flags.stateFile,
+                });
+              },
+        });
+        if (controller.signal.aborted && cues.length === 0) {
+          return;
+        }
+        if (flags.json) {
+          console.log(JSON.stringify({ cues, timedOut: cues.length === 0 }, null, 2));
+        } else if (cues.length === 0) {
+          console.log("No new Cues arrived before timeout.");
+        } else {
+          console.log(cues.map((c) => formatCuePrompt(c)).join("\n---\n\n"));
+        }
+      } finally {
+        process.off("SIGINT", onSignal);
+        process.off("SIGTERM", onSignal);
       }
       return;
     }

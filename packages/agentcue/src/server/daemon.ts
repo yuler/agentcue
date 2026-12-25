@@ -377,3 +377,74 @@ export function createDaemonClient(
     },
   };
 }
+
+export interface WatchUntilCuesOptions extends WatchCuesOptions {
+  /** Max duration per long-poll request when waiting indefinitely (default 25_000ms). */
+  chunkTimeoutMs?: number;
+  /** Retry delay after transient network errors while waiting indefinitely (default 1_000ms). */
+  retryDelayMs?: number;
+  /** Optional hook to revive the daemon on transient connection errors. */
+  onReconnect?: () => Promise<void>;
+}
+
+/**
+ * Wait for new pending Cues from a CueBackend.
+ * When `timeoutMs` is `0`, loops bounded long-poll requests until at least one
+ * Cue arrives or `signal` is aborted (avoiding HTTP client header timeouts).
+ */
+export async function watchUntilCues(
+  client: Pick<CueBackend, "watchCues">,
+  opts: WatchUntilCuesOptions = {}
+): Promise<StoredCue[]> {
+  const timeoutMs = opts.timeoutMs ?? 30_000;
+  if (timeoutMs > 0) {
+    return client.watchCues(opts);
+  }
+
+  const chunkTimeoutMs = opts.chunkTimeoutMs ?? 25_000;
+  const retryDelayMs = opts.retryDelayMs ?? 1_000;
+
+  while (!opts.signal?.aborted) {
+    try {
+      const cues = await client.watchCues({
+        origin: opts.origin,
+        projectRoot: opts.projectRoot,
+        sessionId: opts.sessionId,
+        includeExisting: opts.includeExisting,
+        timeoutMs: chunkTimeoutMs,
+        signal: opts.signal,
+      });
+      if (cues.length > 0) {
+        return cues;
+      }
+    } catch (err) {
+      if (opts.signal?.aborted) {
+        return [];
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      if (/unauthorized|forbidden|daemon http 4\d\d/i.test(message)) {
+        throw err;
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, retryDelayMs);
+        const onAbort = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        opts.signal?.addEventListener("abort", onAbort, { once: true });
+      });
+      if (opts.signal?.aborted) {
+        return [];
+      }
+      if (opts.onReconnect) {
+        try {
+          await opts.onReconnect();
+        } catch {
+          // Retry on next iteration
+        }
+      }
+    }
+  }
+
+  return [];
+}
