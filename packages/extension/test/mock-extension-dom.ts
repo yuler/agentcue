@@ -367,14 +367,44 @@ export async function createExtensionHarness(options: { tabUrl: string; bridgeOn
     },
     fetch: async (input: string | URL, init?: RequestInit) => {
       const url = String(input);
-      if (url.endsWith("/api/cue")) {
-        postedCues.push({ url, headers: init?.headers, payload: JSON.parse(String(init?.body || "{}")) as CuePayload });
-        return new Response(JSON.stringify({ cueId: "cue-test-1", queuePosition: 1 }), { status: 200, headers: { "Content-Type": "application/json" } });
+      if (url.endsWith("/api/cues") || url.endsWith("/api/cue")) {
+        const payload = JSON.parse(String(init?.body || "{}")) as CuePayload;
+        postedCues.push({ url, headers: init?.headers, payload });
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            cueId: "cue-test-1",
+            cue: {
+              id: "cue-test-1",
+              sessionId: "ses_mock",
+              pageOrigin: "http://localhost:5173",
+              pageUrl: payload.pageUrl,
+              pageTitle: payload.pageTitle,
+              status: "pending",
+              pins: payload.pins.map((p, i) => ({
+                ...p,
+                id: `pin_${i + 1}`,
+                status: "pending",
+                updatedAt: Date.now(),
+              })),
+              createdAt: Date.now(),
+              updatedAt: Date.now(),
+            },
+          }),
+          { status: 201, headers: { "Content-Type": "application/json" } }
+        );
       }
       if (url.endsWith("/api/state")) {
         stateRequests.push({ url, headers: init?.headers });
         return new Response(
-          JSON.stringify({ cwd: "/tmp/mock-workspace", agents: ["agy"], defaultAgent: "agy", status: "idle", activeCue: null, queuedCount: 0, lastResult: null }),
+          JSON.stringify({
+            version: "0.0.1",
+            port: 4318,
+            sessions: [],
+            cues: [],
+            pendingCount: 0,
+            acknowledgedCount: 0,
+          }),
           { status: 200, headers: { "Content-Type": "application/json" } }
         );
       }

@@ -1,32 +1,59 @@
-import { COMMAND_LOG_CSS } from "./command-log.ts";
 import { OVERLAY_CSS } from "./styles.ts";
 import { extractPinContext, type FrameworkHints } from "./extract.ts";
-import type { AgentId, CuePayload, DispatcherState, PinContext } from "../shared/types.ts";
+import type {
+  CuePayload,
+  DaemonState,
+  PinContext,
+  StoredCue,
+  StoredPin,
+} from "../shared/types.ts";
+
+export interface StatusView {
+  dotClass: string;
+  label: string;
+  statusTip: string;
+  compactText: string;
+}
 
 export function computeStatusView(
   connected: boolean,
-  serverState: DispatcherState | null,
-  selectedAgent: AgentId
-): { dotClass: string; statusTip: string; compactRunning: string } {
-  let dotClass = "status-dot";
-  let statusTip = `Agent: ${selectedAgent} · A`;
-  let compactRunning = "";
+  serverState: DaemonState | null,
+  offlineQueueCount: number
+): StatusView {
   if (!connected) {
-    dotClass = "status-dot offline";
-    statusTip = `Offline (Copy only) · ${selectedAgent} (A)`;
-  } else if (serverState?.activeCue) {
-    dotClass = "status-dot running";
-    const extra = serverState.queuedCount > 0 ? ` (+${serverState.queuedCount})` : "";
-    compactRunning = `${serverState.activeCue.agent} editing…${extra}`;
-    statusTip = `${compactRunning} · A`;
-  } else if (serverState?.status === "error" && serverState.lastResult) {
-    dotClass = "status-dot error";
-    statusTip = `Error ✗ · ${selectedAgent} (A)`;
-  } else if (serverState?.status === "done" && serverState.lastResult) {
-    const secs = (serverState.lastResult.durationMs / 1000).toFixed(1);
-    statusTip = `Done ✓ (${secs}s) · ${selectedAgent} (A)`;
+    const queued = offlineQueueCount > 0 ? ` · ${offlineQueueCount} queued` : "";
+    return {
+      dotClass: "status-dot offline",
+      label: offlineQueueCount > 0 ? `Solo (${offlineQueueCount})` : "Solo",
+      statusTip: `Daemon offline${queued} · Copy or queue locally`,
+      compactText: offlineQueueCount > 0 ? `${offlineQueueCount} queued` : "",
+    };
   }
-  return { dotClass, statusTip, compactRunning };
+  const ack = serverState?.acknowledgedCount ?? 0;
+  const pending = serverState?.pendingCount ?? 0;
+  if (ack > 0) {
+    const extra = pending > 0 ? ` +${pending}` : "";
+    return {
+      dotClass: "status-dot running",
+      label: `Working (${ack}${extra})`,
+      statusTip: `${ack} Cue(s) in progress${pending > 0 ? `, ${pending} pending` : ""}`,
+      compactText: `Working…`,
+    };
+  }
+  if (pending > 0) {
+    return {
+      dotClass: "status-dot",
+      label: `${pending} pending`,
+      statusTip: `${pending} Cue(s) waiting for Agent (MCP / Skill)`,
+      compactText: `${pending} pending`,
+    };
+  }
+  return {
+    dotClass: "status-dot",
+    label: "Ready",
+    statusTip: "Connected to local agentcue daemon (MCP / Skill ready)",
+    compactText: "",
+  };
 }
 
 export interface ActivePin {
@@ -51,76 +78,30 @@ export function createPinFromPoint(
   return {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     el: target,
-    relX: rect.width > 0 ? clamp((clientX - rect.left) / rect.width, 0.1, 0.9) : 0.5,
-    relY: rect.height > 0 ? clamp((clientY - rect.top) / rect.height, 0.1, 0.9) : 0.5,
+    relX:
+      rect.width > 0 ? clamp((clientX - rect.left) / rect.width, 0.1, 0.9) : 0.5,
+    relY:
+      rect.height > 0
+        ? clamp((clientY - rect.top) / rect.height, 0.1, 0.9)
+        : 0.5,
     note: "",
     context: extractPinContext(target, resolveFrameworkHints),
   };
 }
 
 export function buildCuePayload(
-  agent: AgentId,
-  continueSession: boolean,
-  readyPins: ActivePin[]
+  readyPins: ActivePin[],
+  projectRoot?: string
 ): CuePayload {
   return {
-    agent,
-    continueSession,
     pageUrl: window.location.href,
     pageTitle: document.title,
+    ...(projectRoot ? { projectRoot } : {}),
     pins: readyPins.map((p, idx) => ({
       index: idx + 1,
       note: p.note.trim(),
       context: p.context,
     })),
-  };
-}
-
-const STORAGE_AGENT_KEY = "agentcue:selected-agent";
-const STORAGE_SESSIONS_KEY = "agentcue:active-sessions";
-
-export interface OverlayStateStore {
-  getSelectedAgent: () => string | null;
-  setSelectedAgent: (agent: AgentId) => void;
-  loadActiveSessions: () => Set<AgentId>;
-  saveActiveSessions: (sessions: Set<AgentId>) => void;
-}
-
-export function loadActiveSessions(): Set<AgentId> {
-  try {
-    const raw = sessionStorage.getItem(STORAGE_SESSIONS_KEY);
-    return raw ? new Set(JSON.parse(raw) as AgentId[]) : new Set();
-  } catch {
-    return new Set();
-  }
-}
-
-export function saveActiveSessions(sessions: Set<AgentId>) {
-  try {
-    sessionStorage.setItem(STORAGE_SESSIONS_KEY, JSON.stringify([...sessions]));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-export function createBrowserOverlayStateStore(): OverlayStateStore {
-  return {
-    getSelectedAgent: () => {
-      try {
-        return localStorage.getItem(STORAGE_AGENT_KEY);
-      } catch {
-        return null;
-      }
-    },
-    setSelectedAgent: (agent: AgentId) => {
-      try {
-        localStorage.setItem(STORAGE_AGENT_KEY, agent);
-      } catch {
-        // ignore storage errors
-      }
-    },
-    loadActiveSessions,
-    saveActiveSessions,
   };
 }
 
@@ -160,37 +141,94 @@ export function syncBadgeDom(
   });
 }
 
-export function renderAgentMenuDom(
-  agentLabel: HTMLSpanElement,
-  agentMenuList: HTMLDivElement,
-  list: AgentId[],
-  selectedAgent: AgentId,
-  onSelect: (agent: AgentId) => void
+function locateStoredPinCoords(pin: StoredPin): { x: number; y: number } {
+  try {
+    if (pin.context.selector) {
+      const el = document.querySelector(pin.context.selector);
+      if (el) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 || rect.height > 0) {
+          return {
+            x: clamp(rect.left + rect.width * 0.5, 14, window.innerWidth - 14),
+            y: clamp(rect.top + rect.height * 0.5, 14, window.innerHeight - 14),
+          };
+        }
+      }
+    }
+  } catch {
+    // Ignore invalid selectors
+  }
+  return {
+    x: clamp(pin.context.boundingBox.x + 16, 16, window.innerWidth - 16),
+    y: clamp(pin.context.boundingBox.y + 16, 16, window.innerHeight - 16),
+  };
+}
+
+export function syncSubmittedPinBadges(
+  pinsLayer: HTMLDivElement,
+  submittedEls: Map<string, HTMLDivElement>,
+  cues: StoredCue[],
+  currentPageUrl: string
 ) {
-  agentLabel.textContent = selectedAgent;
-  agentMenuList.innerHTML = "";
-  list.forEach((agent, idx) => {
-    const btn = document.createElement("button");
-    btn.className = agent === selectedAgent ? "agent-opt selected" : "agent-opt";
-    const left = document.createElement("span");
-    left.className = "agent-opt-left";
-    const dot = document.createElement("span");
-    dot.className = "agent-opt-dot";
-    const name = document.createElement("span");
-    name.textContent = agent;
-    left.appendChild(dot);
-    left.appendChild(name);
-    const kbd = document.createElement("span");
-    kbd.className = "agent-opt-kbd";
-    kbd.textContent = String(idx + 1);
-    btn.appendChild(left);
-    btn.appendChild(kbd);
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      onSelect(agent);
-    });
-    agentMenuList.appendChild(btn);
-  });
+  const visiblePins: Array<{ cue: StoredCue; pin: StoredPin }> = [];
+  let currentPath = "";
+  try {
+    const parsed = new URL(currentPageUrl);
+    currentPath = `${parsed.origin}${parsed.pathname}`;
+  } catch {
+    currentPath = currentPageUrl;
+  }
+
+  for (const cue of cues) {
+    let cuePath = cue.pageUrl;
+    try {
+      const parsed = new URL(cue.pageUrl);
+      cuePath = `${parsed.origin}${parsed.pathname}`;
+    } catch {
+      // keep raw
+    }
+    if (cuePath !== currentPath) continue;
+    if (cue.status === "resolved") continue;
+    for (const pin of cue.pins) {
+      if (pin.status === "resolved") continue;
+      visiblePins.push({ cue, pin });
+    }
+  }
+
+  const keepIds = new Set(visiblePins.map((v) => v.pin.id));
+  for (const [id, el] of submittedEls) {
+    if (!keepIds.has(id)) {
+      submittedEls.delete(id);
+      el.classList.add("removing");
+      setTimeout(() => el.remove(), 170);
+    }
+  }
+
+  for (const { pin } of visiblePins) {
+    const { x, y } = locateStoredPinCoords(pin);
+    let badge = submittedEls.get(pin.id);
+    if (!badge) {
+      badge = document.createElement("div");
+      submittedEls.set(pin.id, badge);
+      pinsLayer.appendChild(badge);
+    }
+    badge.className = `pin-badge submitted submitted-${pin.status}`;
+    badge.textContent =
+      pin.status === "dismissed"
+        ? "✕"
+        : pin.status === "acknowledged"
+          ? "…"
+          : String(pin.index);
+    badge.style.left = `${Math.round(x)}px`;
+    badge.style.top = `${Math.round(y)}px`;
+    const extra =
+      pin.status === "dismissed" && pin.reason
+        ? ` — Dismissed: ${pin.reason}`
+        : pin.status === "acknowledged"
+          ? " — Agent working…"
+          : " — Pending for Agent";
+    badge.title = `[${pin.status}] ${pin.note}${extra}`;
+  }
 }
 
 export function clamp(n: number, min: number, max: number): number {
@@ -208,7 +246,12 @@ export function isTypingInField(e: KeyboardEvent): boolean {
   for (const node of e.composedPath()) {
     if (node instanceof HTMLElement) {
       const tag = node.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || node.isContentEditable) {
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        node.isContentEditable
+      ) {
         return true;
       }
     }
@@ -230,7 +273,11 @@ export function pinCoords(pin: ActivePin): { x: number; y: number } {
   };
 }
 
-export function positionPopoverEl(popover: HTMLDivElement, pin: ActivePin, glide = false) {
+export function positionPopoverEl(
+  popover: HTMLDivElement,
+  pin: ActivePin,
+  glide = false
+) {
   const { x, y } = pinCoords(pin);
   const popW = 310;
   const popH = 165;
@@ -327,7 +374,7 @@ export function createOverlayDom(
   const shadow = host.attachShadow({ mode: shadowMode });
 
   shadow.innerHTML = `
-    <style>${OVERLAY_CSS}${COMMAND_LOG_CSS}</style>
+    <style>${OVERLAY_CSS}</style>
     <div class="hover-box" id="hoverBox"></div>
     <div class="hover-tag" id="hoverTag"></div>
     <div class="pins-layer" id="pinsLayer"></div>
@@ -349,23 +396,6 @@ export function createOverlayDom(
       </div>
     </div>
     <div class="capsule-wrap">
-      <div class="cmd-log" id="cmdLog" hidden>
-        <button class="cmd-log-bar" id="cmdLogToggle" type="button" aria-expanded="false">
-          <span class="cmd-log-chevron" id="cmdLogChevron">▸</span>
-          <span class="cmd-log-summary" id="cmdLogSummary"></span>
-        </button>
-        <div class="cmd-log-body" id="cmdLogBody" hidden>
-          <pre class="cmd-log-pre" id="cmdLogPre"></pre>
-          <button class="cmd-log-copy" id="cmdLogCopy" type="button">Copy</button>
-        </div>
-      </div>
-      <div class="agent-menu" id="agentMenu">
-        <div class="agent-menu-header">
-          <span>Agent Target</span>
-          <span>A / 1-5</span>
-        </div>
-        <div id="agentMenuList"></div>
-      </div>
       <div class="toolbar-stage">
         <button class="launcher" id="launcherBtn" title="Activate agentcue (${activateKeyLabel})">
           <span class="status-dot offline" id="launcherDot"></span>
@@ -395,15 +425,11 @@ export function createOverlayDom(
               </span>
               <span class="send-count" id="sendCount"></span>
             </button>
+            <button class="tool-btn sync-btn" id="syncBtn" data-tip="Sync queued offline Cues" hidden>Sync</button>
             <div class="sep"></div>
-            <button class="tool-btn agent-btn" id="agentBtn" data-tip="Switch Agent · A">
+            <button class="tool-btn status-pill" id="statusPill" data-tip="Daemon status">
               <span class="status-dot offline" id="statusDot"></span>
-              <span class="agent-name" id="agentLabel">agy</span>
-              <span class="kbd">A</span>
-            </button>
-            <button class="tool-btn cont-btn" id="contBtn" data-tip="New Session (first Cue) · R">
-              <svg class="icon-reset" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
-              <svg class="icon-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              <span id="statusLabel">Solo</span>
             </button>
             <div class="sep"></div>
             <button class="tool-btn" id="collapseBtn" data-tip="Collapse · Esc">
@@ -432,18 +458,16 @@ export function createOverlayDom(
     popInput: $<HTMLTextAreaElement>("popInput"),
     popSave: $<HTMLButtonElement>("popSave"),
     popSend: $<HTMLButtonElement>("popSend"),
-    agentMenu: $<HTMLDivElement>("agentMenu"),
-    agentMenuList: $<HTMLDivElement>("agentMenuList"),
     launcherBtn: $<HTMLButtonElement>("launcherBtn"),
     launcherDot: $<HTMLSpanElement>("launcherDot"),
     launcherText: $<HTMLSpanElement>("launcherText"),
     launcherCount: $<HTMLSpanElement>("launcherCount"),
     capsule: $<HTMLDivElement>("capsule"),
+    statusPill: $<HTMLButtonElement>("statusPill"),
     statusDot: $<HTMLSpanElement>("statusDot"),
+    statusLabel: $<HTMLSpanElement>("statusLabel"),
+    syncBtn: $<HTMLButtonElement>("syncBtn"),
     pickBtn: $<HTMLButtonElement>("pickBtn"),
-    agentBtn: $<HTMLButtonElement>("agentBtn"),
-    agentLabel: $<HTMLSpanElement>("agentLabel"),
-    contBtn: $<HTMLButtonElement>("contBtn"),
     hideBtn: $<HTMLButtonElement>("hideBtn"),
     copyBtn: $<HTMLButtonElement>("copyBtn"),
     clearBtn: $<HTMLButtonElement>("clearBtn"),

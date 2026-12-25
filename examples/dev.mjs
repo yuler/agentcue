@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   createBridgeHandler,
-  createDispatcher,
+  createCueStore,
 } from "../packages/agentcue/dist/index.js";
 import { resolveRepoVersion } from "../scripts/resolve-version.mjs";
 
@@ -24,11 +24,12 @@ const { createServer: createViteServer } = await import(
   pathToFileURL(viteEntry).href
 );
 
-const htmlDispatcher = createDispatcher({ cwd: repoRoot });
+const htmlStore = createCueStore({ stateFile: null });
 const htmlBridge = createBridgeHandler({
-  dispatcher: htmlDispatcher,
+  store: htmlStore,
   basePath: "/__agentcue",
   clientOrigin: "/__agentcue",
+  projectRoot: repoRoot,
   clientBundlePath,
 });
 

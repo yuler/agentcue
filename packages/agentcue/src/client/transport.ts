@@ -1,13 +1,12 @@
-import type { CuePayload, ServerEvent } from "../shared/types.ts";
-import type { OverlayStateStore } from "./dom.ts";
+import type { CuePayload, ServerEvent, StoredCue } from "../shared/types.ts";
 import type { FrameworkHints } from "./extract.ts";
 
 export interface CueDispatchResult {
   ok: boolean;
   status: number;
   cueId?: string;
+  cue?: StoredCue;
   error?: string;
-  queuePosition?: number;
 }
 
 export interface BridgeTransportHandlers {
@@ -19,15 +18,21 @@ export interface BridgeTransportHandlers {
 export interface BridgeTransport {
   sendCue: (payload: CuePayload) => Promise<CueDispatchResult>;
   subscribeEvents: (handlers: BridgeTransportHandlers) => () => void;
+  queueOfflineCue?: (
+    payload: CuePayload
+  ) => Promise<{ ok: boolean; queuedCount: number }>;
+  getOfflineQueueCount?: () => Promise<number>;
+  syncOfflineCues?: () => Promise<{ synced: number; remaining: number }>;
+  subscribeOfflineQueue?: (listener: (count: number) => void) => () => void;
 }
 
 export interface MountOverlayOptions {
   transport?: BridgeTransport;
+  projectRoot?: string;
   startActive?: boolean;
   shadowMode?: "open" | "closed";
   requireTrustedSend?: boolean;
   resolveFrameworkHints?: (el: Element) => FrameworkHints | undefined;
-  stateStore?: OverlayStateStore;
   hideLauncherWhenIdle?: boolean;
   onActiveChange?: (active: boolean) => void;
 }
@@ -74,7 +79,10 @@ export function createHttpBridgeTransport(
   getToken?: string | (() => string | undefined)
 ): BridgeTransport {
   const resolveOrigin = () =>
-    (typeof getOrigin === "function" ? getOrigin() : getOrigin).replace(/\/+$/, "");
+    (typeof getOrigin === "function" ? getOrigin() : getOrigin).replace(
+      /\/+$/,
+      ""
+    );
   const resolveToken = () => {
     if (typeof getToken === "function") return getToken();
     if (typeof getToken === "string") return getToken;
@@ -96,22 +104,22 @@ export function createHttpBridgeTransport(
       if (token) {
         headers["X-Agentcue-Token"] = token;
       }
-      const res = await fetch(`${resolveOrigin()}/api/cue`, {
+      const res = await fetch(`${resolveOrigin()}/api/cues`, {
         method: "POST",
         headers,
         body: JSON.stringify(payload),
       });
       const data = (await res.json().catch(() => ({}))) as {
         cueId?: string;
+        cue?: StoredCue;
         error?: string;
-        queuePosition?: number;
       };
       return {
         ok: res.ok && Boolean(data.cueId),
         status: res.status,
         cueId: data.cueId,
+        cue: data.cue,
         error: data.error,
-        queuePosition: data.queuePosition,
       };
     },
     subscribeEvents(handlers: BridgeTransportHandlers): () => void {

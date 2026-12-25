@@ -1,13 +1,3 @@
-export const SUPPORTED_AGENTS = [
-  "agy",
-  "claude",
-  "cursor-agent",
-  "codex",
-  "pi",
-] as const;
-
-export type AgentId = (typeof SUPPORTED_AGENTS)[number];
-
 export interface BoundingBox {
   x: number;
   y: number;
@@ -27,6 +17,9 @@ export interface PinContext {
   componentStack?: string;
 }
 
+export type PinStatus = "pending" | "acknowledged" | "resolved" | "dismissed";
+export type CueStatus = "pending" | "acknowledged" | "resolved" | "dismissed";
+
 export interface PinPayload {
   index: number;
   note: string;
@@ -34,60 +27,67 @@ export interface PinPayload {
 }
 
 export interface CuePayload {
-  agent: AgentId;
-  continueSession: boolean;
   pageUrl: string;
   pageTitle: string;
+  projectRoot?: string;
   pins: PinPayload[];
 }
 
-export type DispatcherStatus = "idle" | "running" | "done" | "error";
-
-export interface CueSummary {
-  cueId: string;
-  agent: AgentId;
-  pinCount: number;
-  startedAt: number;
+export interface StoredPin extends PinPayload {
+  id: string;
+  status: PinStatus;
+  summary?: string;
+  reason?: string;
+  updatedAt: number;
 }
 
-export interface LastCueResult {
-  cueId: string;
-  agent: AgentId;
-  ok: boolean;
-  durationMs: number;
-  error?: string;
-  finishedAt: number;
+export interface StoredCue {
+  id: string;
+  sessionId: string;
+  pageOrigin: string;
+  pageUrl: string;
+  pageTitle: string;
+  projectRoot?: string;
+  status: CueStatus;
+  pins: StoredPin[];
+  summary?: string;
+  reason?: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
-export interface DispatcherState {
-  cwd: string;
-  agents: AgentId[];
-  defaultAgent: AgentId | null;
-  status: DispatcherStatus;
-  activeCue: CueSummary | null;
-  queuedCount: number;
-  lastResult: LastCueResult | null;
+export interface CueSession {
+  id: string;
+  pageOrigin: string;
+  projectRoot?: string;
+  lastPageUrl: string;
+  lastPageTitle: string;
+  pendingCount: number;
+  acknowledgedCount: number;
+  totalCues: number;
+  updatedAt: number;
+}
+
+export interface DaemonState {
+  version: string;
+  port: number;
+  sessions: CueSession[];
+  cues: StoredCue[];
+  pendingCount: number;
+  acknowledgedCount: number;
+}
+
+export interface DaemonHealth {
+  ok: true;
+  service: "agentcue";
+  version: string;
+  port: number;
+  pid: number;
 }
 
 export type ServerEvent =
-  | { type: "state"; state: DispatcherState }
-  | {
-      type: "cue:log";
-      cueId: string;
-      append?: string;
-      replace?: string;
-    }
-  | {
-      type: "cue:done";
-      cueId: string;
-      agent: AgentId;
-      durationMs: number;
-      log: string;
-    }
-  | {
-      type: "cue:error";
-      cueId: string;
-      agent: AgentId;
-      error: string;
-      log: string;
-    };
+  | { type: "state"; state: DaemonState }
+  | { type: "cue:created"; cue: StoredCue }
+  | { type: "cue:updated"; cue: StoredCue }
+  | { type: "cue:deleted"; cueId: string }
+  | { type: "session:updated"; session: CueSession };

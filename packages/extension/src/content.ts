@@ -1,4 +1,3 @@
-import type { OverlayStateStore } from "../../agentcue/src/client/dom.ts";
 import type { FrameworkHints } from "../../agentcue/src/client/extract.ts";
 import {
   mountOverlay,
@@ -9,7 +8,6 @@ import type {
   BridgeTransportHandlers,
   CueDispatchResult,
 } from "../../agentcue/src/client/transport.ts";
-import type { AgentId } from "../../agentcue/src/shared/types.ts";
 import {
   DEFAULT_BRIDGE_ORIGIN,
   DEFAULT_EXTENSION_SETTINGS,
@@ -19,7 +17,7 @@ import {
   normalizeSettings,
   sanitizeFrameworkHints,
   SSE_PORT_NAME,
-  STORAGE_SELECTED_AGENT_KEY,
+  STORAGE_OFFLINE_QUEUE_KEY,
   STORAGE_SETTINGS_KEY,
   type EmbeddedSdkSource,
   type ExtensionSettings,
@@ -31,27 +29,6 @@ declare global {
   interface Window {
     __AGENTCUE_CONTENT_READY__?: boolean;
   }
-}
-
-function createIsolatedStateStore(initialAgent: string | null): OverlayStateStore {
-  let selectedAgent: string | null = initialAgent;
-  let activeSessions = new Set<AgentId>();
-
-  return {
-    getSelectedAgent: () => selectedAgent,
-    setSelectedAgent: (agent: AgentId) => {
-      selectedAgent = agent;
-      try {
-        void chrome.storage?.local?.set({ [STORAGE_SELECTED_AGENT_KEY]: agent });
-      } catch {
-        // ignore storage errors in restricted contexts
-      }
-    },
-    loadActiveSessions: () => new Set(activeSessions),
-    saveActiveSessions: (sessions: Set<AgentId>) => {
-      activeSessions = new Set(sessions);
-    },
-  };
 }
 
 function createExtensionBridgeTransport(): BridgeTransport {
@@ -75,6 +52,42 @@ function createExtensionBridgeTransport(): BridgeTransport {
           status: 0,
           error: err instanceof Error ? err.message : "Extension bridge error",
         }));
+    },
+    queueOfflineCue(payload) {
+      return chrome.runtime
+        .sendMessage<{ ok: boolean; queuedCount: number }>({
+          type: "ext:queue-offline-cue",
+          payload,
+        })
+        .then((res) => res || { ok: false, queuedCount: 0 })
+        .catch(() => ({ ok: false, queuedCount: 0 }));
+    },
+    getOfflineQueueCount() {
+      return chrome.runtime
+        .sendMessage<{ count: number }>({ type: "ext:get-offline-queue" })
+        .then((res) => (typeof res?.count === "number" ? res.count : 0))
+        .catch(() => 0);
+    },
+    syncOfflineCues() {
+      return chrome.runtime
+        .sendMessage<{ synced: number; remaining: number }>({
+          type: "ext:sync-offline-cues",
+        })
+        .then((res) => res || { synced: 0, remaining: 0 })
+        .catch(() => ({ synced: 0, remaining: 0 }));
+    },
+    subscribeOfflineQueue(listener) {
+      const onChange = (
+        changes: Record<string, chrome.storage.StorageChange>,
+        areaName: string
+      ) => {
+        if (areaName === "local" && changes[STORAGE_OFFLINE_QUEUE_KEY]) {
+          const next = changes[STORAGE_OFFLINE_QUEUE_KEY].newValue;
+          listener(Array.isArray(next) ? next.length : 0);
+        }
+      };
+      chrome.storage?.onChanged?.addListener(onChange);
+      return () => chrome.storage?.onChanged?.removeListener(onChange);
     },
     subscribeEvents(handlers: BridgeTransportHandlers): () => void {
       let port: chrome.runtime.Port | null = null;
@@ -150,7 +163,6 @@ export function initContentBridge(): void {
   window.__AGENTCUE_CONTENT_READY__ = true;
 
   let overlayInstance: OverlayInstance | null = null;
-  let initialAgent: string | null = null;
   let currentSettings: ExtensionSettings = { ...DEFAULT_EXTENSION_SETTINGS };
   let listeningHints = false;
   let capturedHints: FrameworkHints | undefined;
@@ -259,7 +271,6 @@ export function initContentBridge(): void {
           hideLauncherWhenIdle: !showFloatingBar,
           onActiveChange: notifyActiveChange,
           resolveFrameworkHints: requestMainWorldHints,
-          stateStore: createIsolatedStateStore(initialAgent),
         });
       }
     };
@@ -289,7 +300,11 @@ export function initContentBridge(): void {
   function bootIsolatedOverlay(
     bridgeOrigin = DEFAULT_BRIDGE_ORIGIN,
     showFloatingBar = currentSettings.showFloatingBar
-  ): { active: boolean; embedded?: boolean; embeddedSource?: EmbeddedSdkSource } {
+  ): {
+    active: boolean;
+    embedded?: boolean;
+    embeddedSource?: EmbeddedSdkSource;
+  } {
     const embeddedSource = detectEmbeddedSource();
     if (embeddedSource) {
       unmountOverlay();
@@ -365,10 +380,8 @@ export function initContentBridge(): void {
 
   try {
     void chrome.storage?.local
-      ?.get([STORAGE_SETTINGS_KEY, STORAGE_SELECTED_AGENT_KEY])
+      ?.get([STORAGE_SETTINGS_KEY])
       .then((stored) => {
-        const agentVal = stored?.[STORAGE_SELECTED_AGENT_KEY];
-        if (typeof agentVal === "string") initialAgent = agentVal;
         const settings = normalizeSettings(stored?.[STORAGE_SETTINGS_KEY]);
         syncLifecycle(settings);
       })

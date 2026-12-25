@@ -4,6 +4,7 @@ declare global {
   interface Window {
     __AGENTCUE_ORIGIN__?: string;
     __AGENTCUE_TOKEN__?: string;
+    __AGENTCUE_PROJECT_ROOT__?: string;
     __AGENTCUE_INSTANCE__?: {
       togglePickMode: () => void;
       setActive?: (next: boolean) => void;
@@ -21,9 +22,13 @@ function resolveOrigin(): string {
     try {
       const u = new URL(
         current.src,
-        typeof window !== "undefined" ? window.location.href : "http://localhost:4318"
+        typeof window !== "undefined"
+          ? window.location.href
+          : "http://localhost:4318"
       );
-      const basePath = u.pathname.replace(/\/client\.js$/, "").replace(/\/+$/, "");
+      const basePath = u.pathname
+        .replace(/\/client\.js$/, "")
+        .replace(/\/+$/, "");
       return `${u.origin}${basePath}`;
     } catch {
       // fall through
@@ -44,7 +49,9 @@ function resolveToken(): string | undefined {
     try {
       const u = new URL(
         current.src,
-        typeof window !== "undefined" ? window.location.href : "http://localhost:4318"
+        typeof window !== "undefined"
+          ? window.location.href
+          : "http://localhost:4318"
       );
       const queryToken = u.searchParams.get("token")?.trim();
       if (queryToken) return queryToken;
@@ -87,12 +94,16 @@ function init() {
   }
   const origin = resolveOrigin();
   const token = resolveToken();
+  const projectRoot =
+    typeof window !== "undefined"
+      ? window.__AGENTCUE_PROJECT_ROOT__
+      : undefined;
   if (token && !window.__AGENTCUE_TOKEN__) {
     window.__AGENTCUE_TOKEN__ = token;
   }
   const mount = () => {
     if (!window.__AGENTCUE_INSTANCE__) {
-      window.__AGENTCUE_INSTANCE__ = mountOverlay(origin);
+      window.__AGENTCUE_INSTANCE__ = mountOverlay(origin, { projectRoot });
     }
   };
   if (document.documentElement) {

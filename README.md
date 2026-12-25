@@ -1,30 +1,64 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="./logo-dark.svg" /><img src="./logo.svg" alt="" width="28" height="28" align="absmiddle" /></picture> agentcue
 
-**Cue the Agent.** Pick one or more DOM elements in the browser, jot down quick UI edits, and push the batch straight to your local Agent CLI (`agy`, `claude`, `cursor-agent`, `codex`, `pi`) so it edits your code immediately.
+**Cue the Agent.** Pick one or more DOM elements in the browser, jot down quick UI edits, and stream structured **Cue**s through a shared local daemon to any coding agent via **MCP** (`stdio` or Streamable HTTP) or **Agent Skill / CLI**.
 
 ## Why
 
-Terminal coding agents cannot see your rendered page. Explaining visual tweaks in prose ("move the second button on the left 8px right and match the header font size") is slow and imprecise.
+Terminal and IDE coding agents cannot see your rendered page. Explaining visual tweaks in prose ("move the second button on the left 8px right and match the header font size") is slow and imprecise.
 
-Most visual feedback tools either lock into React or drop annotations into a passive MCP server where you still have to switch back to the terminal and ask the agent to pull tasks.
-
-**agentcue** turns Pull into **Push** with an Agentation-inspired floating overlay: pick multiple spots (**Pin**s), press `S` (or `Cmd/Ctrl + Enter`), and `agentcue` dispatches a compact structured **Cue** directly into your chosen **Agent Target**.
+Instead of spawning fragile, platform-specific CLI subprocesses from the browser toolbar, **agentcue** runs a single shared local daemon (`:4318`) that any coding agent (Claude Code, Cursor, Codex, Antigravity, Pi, etc.) consumes natively via **MCP** or **Agent Skill**, streaming live Pin/Cue status updates right back to your browser.
 
 ## How It Works
 
 ```text
-Browser (activate + pick Pins) ──► local agentcue bridge ──► Agent CLI (agy / claude / cursor-agent / codex / pi) ──► HMR reload
+Browser (Vite plugin / Extension / Bookmarklet)
+   │  HTTP + SSE (or offline solo queue in Extension)
+   ▼
+Shared Local Daemon (http://127.0.0.1:4318 · ~/.agentcue/state.json)
+   ├──► MCP Server (npx agentcue mcp · or http://127.0.0.1:4318/mcp)
+   └──► Agent Skill & CLI (agentcue list / watch / ack / resolve / dismiss)
 ```
 
-1. **Activate & pick in browser** — Press `Cmd/Ctrl + Shift + F` (or click the collapsed `✦` launcher) to enter **Pick Mode**, then click one or more elements on your local dev page to drop numbered **Pin**s with brief change notes.
+1. **Activate & pick in browser** — Press `Cmd/Ctrl + Shift + F` (or click the collapsed `✦` launcher) to enter **Pick Mode**, click elements on your page, and attach brief change notes (**Pin**s).
 2. **Capture sharp DOM & source context** — Each **Pin** extracts a stable CSS selector, DOM breadcrumb, trimmed `outerHTML`, visible text, key computed styles, bounding box, and opportunistic framework source/component hints (React Fiber, Vue, Svelte, Astro, `data-*` attributes).
-3. **Push Cue straight to Agent CLI** — Press `S` (or `Cmd/Ctrl + Enter`) to send the batch to the local `agentcue` bridge, which queues and runs your selected **Agent Target** in workspace auto-edit mode while streaming live status over SSE back to the browser.
+3. **Consume & resolve in your Agent** — Press `S` (or `Cmd/Ctrl + Enter`) to submit the **Cue** to the shared local daemon. Your agent pulls (`list_cues`) or watches (`watch_cues`) in real time, edits your code, and calls `ack_cue` / `resolve_cue` / `dismiss_cue` so the browser pins and extension notifications update live.
 
-## Usage
+## Quick Setup
 
-### Vite Plugin (`agentcue/vite`)
+### 1. Connect your Agent (MCP or Skill)
 
-Install `agentcue` and register the plugin to mount `/__agentcue/*` onto Vite's dev server — automatic `<script>` injection in `vite` dev mode and zero impact on `vite build`:
+Run `npx agentcue init` to print ready-to-paste MCP configs, or add the stdio MCP server directly:
+
+```json
+{
+  "mcpServers": {
+    "agentcue": {
+      "command": "npx",
+      "args": ["-y", "agentcue", "mcp"]
+    }
+  }
+}
+```
+
+- **Claude Code**: `claude mcp add agentcue -- npx -y agentcue mcp`
+- **Streamable HTTP MCP**: `http://127.0.0.1:4318/mcp` (when the daemon is running)
+- **Agent Skill**: `npx agentcue skill --install` writes `.agents/skills/agentcue/SKILL.md` for agents that prefer CLI/Skill workflows.
+
+`agentcue mcp` automatically starts or reuses the shared background daemon on `:4318`.
+
+### 2. Connect your Browser (Zero-Plugin Extension, Vite Plugin, or Script)
+
+#### Browser Extension (Zero Project Setup)
+
+Use the Manifest V3 browser extension (`packages/extension`) on any page without installing any Vite or project plugin:
+
+1. Download and unzip [`agentcue-extension.zip`](https://github.com/yuler/agentcue/releases/latest/download/agentcue-extension.zip) (or build locally with `mise run extension:build`).
+2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the unzipped folder.
+3. The extension auto-connects to `http://localhost:4318` for live bidirectional status and background completion notifications. When the daemon is offline, it seamlessly works in **Solo mode** — queue Cues locally in `chrome.storage.local` (or Copy Markdown) and sync once the daemon starts.
+
+#### Vite Plugin (`agentcue/vite`)
+
+Install `agentcue` to automatically inject the overlay in `vite` dev mode, auto-start the shared `:4318` daemon, and tag Cues with your project's `projectRoot`:
 
 ```bash
 npm add -D agentcue
@@ -40,42 +74,30 @@ export default defineConfig({
 });
 ```
 
-### Standalone CLI (Any Framework or Plain HTML)
-
-Start the local bridge in any frontend project (Next.js, React, Vue, Svelte, Astro, Rails, or plain HTML) with zero build setup. It automatically detects all installed Agent CLIs (`agy`, `claude`, `cursor-agent`, `codex`, `pi`) so you can switch targets freely in the browser:
+#### Standalone Daemon / Script Tag
 
 ```bash
-# Start local bridge in current workspace (default port: 4318)
-npx agentcue
+# Start local daemon in foreground (default port: 4318)
+npx agentcue serve
 
-# Or customize port and target workspace directory
-npx agentcue --port 4318 --cwd /path/to/your-frontend
+# Inspect status or stop background daemon
+npx agentcue status
+npx agentcue stop
 ```
 
-Then attach the overlay in the browser using any output printed in your terminal:
+Attach `<script src="http://127.0.0.1:4318/client.js"></script>` or use the Bookmarklet printed at `http://127.0.0.1:4318/`.
 
-- **Script tag**: add `<script src="http://localhost:4318/client.js"></script>` to your dev HTML
-- **Bookmarklet**: run the zero-config Bookmarklet URL on any local page
+## MCP Tools & CLI Commands
 
-### Browser Extension (Chrome / Edge / Arc / Brave)
-
-Use the Manifest V3 browser extension (`packages/extension`) to activate **Pick Mode** on any tab with a single toolbar click or `Cmd/Ctrl + Shift + F`, while automatically mounting the collapsed `✦` launcher on `localhost` / `127.0.0.1` dev servers. See [Browser Extension Version](#browser-extension-version) for download and manual install.
-
-## Browser Extension Version
-
-The browser extension ships with the **same version** as the `agentcue` npm package and the GitHub release tag (`vX.Y.Z`).
-
-**Download (latest):** [`agentcue-extension.zip`](https://github.com/yuler/agentcue/releases/latest/download/agentcue-extension.zip)
-
-Each [GitHub Release](https://github.com/yuler/agentcue/releases) also attaches a versioned asset such as `agentcue-extension-vX.Y.Z.zip`.
-
-### Manual install (Chrome / Edge / Arc / Brave)
-
-1. Download and unzip `agentcue-extension.zip`.
-2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the unzipped folder.
-3. Start `npx agentcue` in your project workspace (or use `C` / **Copy Markdown** standalone without a local bridge). Right-click the extension icon to configure Bridge URL or `localhost` auto-mount.
-
-For local development builds: `mise run extension:build` → `packages/extension/dist`.
+| MCP Tool        | CLI Equivalent                       | Purpose                                                      |
+| --------------- | ------------------------------------ | ------------------------------------------------------------ |
+| `list_sessions` | `agentcue status`                    | List active browser origins / project roots                  |
+| `list_cues`     | `agentcue list [--status open\|all]` | List Cues filtered by status, origin, or projectRoot         |
+| `get_cue`       | `agentcue get <cueId>`               | Read full structured DOM & source context for a Cue          |
+| `watch_cues`    | `agentcue watch [--timeout 30000]`   | Block (long-poll) until a new pending Cue arrives            |
+| `ack_cue`       | `agentcue ack <cueId>`               | Mark a Cue or specific `pinIds` as `acknowledged`            |
+| `resolve_cue`   | `agentcue resolve <cueId>`           | Mark a Cue or `pinIds` as `resolved` with optional summary   |
+| `dismiss_cue`   | `agentcue dismiss <cueId>`           | Mark a Cue or `pinIds` as `dismissed` with optional reason   |
 
 ## Browser Shortcuts
 
@@ -84,34 +106,12 @@ For local development builds: `mise run extension:build` → `packages/extension
 | `Cmd / Ctrl + Shift + F`   | Activate / collapse toolbar and toggle **Pick Mode**              |
 | `Enter` (in popover)       | Save current **Pin** and stay in **Pick Mode** to pick the next   |
 | `Shift + Enter`            | Insert newline inside a **Pin** note                              |
-| `S` / `Cmd / Ctrl + Enter` | Save active note and push all pending **Pin**s as a **Cue**       |
+| `S` / `Cmd / Ctrl + Enter` | Save active note and submit pending **Pin**s as a **Cue**         |
 | `P` (when active)          | Pause / resume **Pick Mode**                                      |
-| `A` / `1-5` (when active)  | Switch **Agent Target**                                           |
-| `R` (when active)          | Reset current **Agent Target** session (start fresh on next Cue)  |
 | `C` (when active)          | Copy pending **Cue** as structured Markdown                       |
-| `X` (when active)          | Clear all pending **Pin**s                                        |
+| `X` (when active)          | Clear draft **Pin**s                                              |
 | `H` (when active)          | Hide / show **Pin**s on the page                                  |
 | `Esc`                      | Close active popover (discarding empty draft) or collapse toolbar |
-
-## Supported Agent Targets
-
-| Agent Target | CLI            | Posture                      | Auto-approve invocation (`Continue` adds `--continue` / `resume --last`) |
-| ------------ | -------------- | ---------------------------- | ------------------------------------------------------------------------ |
-| Antigravity  | `agy`          | skip permissions             | `agy --dangerously-skip-permissions -p <prompt>`                         |
-| Claude Code  | `claude`       | skip permissions             | `claude --dangerously-skip-permissions -p <prompt>`                      |
-| Cursor Agent | `cursor-agent` | Run Everything               | `cursor-agent --force -p <prompt>`                                       |
-| OpenAI Codex | `codex`        | bypass approvals and sandbox | `codex exec --dangerously-bypass-approvals-and-sandbox <prompt>`         |
-| Pi           | `pi`           | trust project files          | `pi --approve -p -- <prompt>`                                            |
-
-On Cursor, `--yolo` is an alias of `--force` (Run Everything).
-
-The bridge passes these flags by default. Use `agentcue --safe` when the agent CLI should keep its own permission prompts.
-
-## Design Principles
-
-- **Push, not Pull** — Submitting a **Cue** triggers the selected CLI immediately in a serial FIFO queue with live SSE status in the browser capsule.
-- **Framework-agnostic** — Zero-dependency Shadow DOM Web Component (`client.js`) with opportunistic source/component hints (React Fiber, Vue, Svelte, Astro, Vite inspector `data-*` attributes).
-- **Safe Rollback** — Pending **Pin**s clear on send for clean HMR reloads, and automatically restore onto the page if a CLI run fails.
 
 ## Development
 
@@ -121,11 +121,8 @@ Requires Node.js `>= 22` and [`mise`](https://mise.jdx.dev/) (provisions `bun` v
 # Install workspace dependencies and build all targets
 mise run setup
 
-# Start core dev environment (cli, extension, web)
+# Start core dev environment (cli, extension, web, example)
 mise run dev
-
-# Start unified playground examples server (/html, /vite-react/)
-mise run example:dev
 
 # Build all packages/apps/examples and run the test suite
 mise run check
@@ -135,12 +132,10 @@ mise run check
 
 | Workspace            | Description                                              | Dev Command              | Port    |
 | -------------------- | -------------------------------------------------------- | ------------------------ | ------- |
-| `packages/agentcue`  | CLI, local HTTP/SSE bridge, Vite plugin, and overlay     | `mise run cli:dev`       | `:4318` |
+| `packages/agentcue`  | Shared daemon, MCP server, Skill/CLI, Vite plugin, UI    | `mise run cli:dev`       | `:4318` |
 | `packages/extension` | Manifest V3 browser extension (unpacked + `.zip` bundle) | `mise run extension:dev` | —       |
 | `apps/web`           | Official showcase and interactive documentation          | `mise run web:dev`       | `:4319` |
 | `examples/`          | Unified playground server (`/html`, `/vite-react/`)      | `mise run example:dev`   | `:4320` |
-
-Other workspace tasks: `mise run build`, `mise run test`, and `mise run clean`.
 
 ## License
 

@@ -1,6 +1,5 @@
 export interface FeedbackElements {
   copyBtn: HTMLButtonElement;
-  contBtn: HTMLButtonElement;
   sendBtn: HTMLButtonElement;
   launcherBtn: HTMLButtonElement;
   defaultSendTip: string;
@@ -10,8 +9,6 @@ export interface FeedbackElements {
 
 export interface OverlayFeedbackController {
   flashCopied: () => void;
-  flashSessionReset: (wasInSession: boolean, agent: string) => void;
-  hasActiveContFeedback: () => boolean;
   setSendFeedback: (kind: "sent" | "error", tip: string, ms: number) => void;
   setSendTip: (tip: string) => void;
   clearSendFeedback: () => void;
@@ -26,7 +23,6 @@ export function createOverlayFeedback(
   el: FeedbackElements
 ): OverlayFeedbackController {
   let copyTimer: ReturnType<typeof setTimeout> | null = null;
-  let contTimer: ReturnType<typeof setTimeout> | null = null;
   let sendFeedbackTimer: ReturnType<typeof setTimeout> | null = null;
   let sendCollapseTimer: ReturnType<typeof setTimeout> | null = null;
   let launcherDoneTimer: ReturnType<typeof setTimeout> | null = null;
@@ -60,27 +56,6 @@ export function createOverlayFeedback(
         el.copyBtn.setAttribute("data-tip", "Copy Markdown · C");
       }, 1600);
     },
-
-    flashSessionReset(wasInSession: boolean, agent: string) {
-      if (contTimer) clearTimeout(contTimer);
-      if (!wasInSession) {
-        el.contBtn.setAttribute("data-tip", `Already new session · ${agent}`);
-        contTimer = setTimeout(() => {
-          contTimer = null;
-          el.onRenderControls();
-        }, 1600);
-        return;
-      }
-      el.contBtn.classList.add("reset-done");
-      el.contBtn.setAttribute("data-tip", "Session reset ✓");
-      contTimer = setTimeout(() => {
-        contTimer = null;
-        el.contBtn.classList.remove("reset-done");
-        el.onRenderControls();
-      }, 1600);
-    },
-
-    hasActiveContFeedback: () => contTimer !== null,
 
     setSendFeedback(kind, tip, ms) {
       if (sendFeedbackTimer) clearTimeout(sendFeedbackTimer);
@@ -124,19 +99,17 @@ export function createOverlayFeedback(
         el.launcherBtn.classList.remove("done");
         el.launcherBtn.title = el.defaultLauncherTitle;
         el.onRenderControls();
-      }, 1800);
+      }, 2000);
     },
 
     isLauncherDoneActive: () => launcherDoneActive,
 
     dispose() {
       if (copyTimer) clearTimeout(copyTimer);
-      if (contTimer) clearTimeout(contTimer);
       if (sendFeedbackTimer) clearTimeout(sendFeedbackTimer);
       if (sendCollapseTimer) clearTimeout(sendCollapseTimer);
       if (launcherDoneTimer) clearTimeout(launcherDoneTimer);
       copyTimer = null;
-      contTimer = null;
       sendFeedbackTimer = null;
       sendCollapseTimer = null;
       launcherDoneTimer = null;

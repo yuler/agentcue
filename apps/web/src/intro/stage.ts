@@ -87,12 +87,10 @@ const OVERLAY_HTML = `
           <span class="send-count" id="sendCount"></span>
         </button>
         <div class="sep"></div>
-        <button class="tool-btn agent-btn" tabindex="-1">
+        <button class="tool-btn status-pill" tabindex="-1">
           <span class="status-dot" id="statusDot"></span>
-          <span class="agent-name">agy</span>
-          <span class="kbd">A</span>
+          <span class="agent-name">MCP</span>
         </button>
-        <button class="tool-btn cont-btn" tabindex="-1">${SVG_RESET}</button>
         <div class="sep"></div>
         <button class="tool-btn" tabindex="-1">${SVG_CLOSE}</button>
       </div>
@@ -112,20 +110,20 @@ const TERMINAL_HTML = `
   </div>
 </div>
 <div class="intro-term-body">
-  <div class="intro-tl on"><span class="term-prompt">~/projects/my-web-app $</span> <span class="term-cmd">npx agentcue</span></div>
-  <div class="intro-tl on"><span class="term-brand">✦ agentcue</span> bridge listening on <span class="term-bold">:4318</span></div>
-  <div class="intro-tl on"><span class="term-dim">  Agents :</span> <span class="term-ok">✓ agy</span> <span class="term-ok">✓ claude</span> <span class="term-ok">✓ codex</span> <span class="term-dim">+2</span></div>
+  <div class="intro-tl on"><span class="term-prompt">~/projects/my-web-app $</span> <span class="term-cmd">npx agentcue mcp</span></div>
+  <div class="intro-tl on"><span class="term-brand">✦ agentcue</span> daemon listening on <span class="term-bold">:4318</span></div>
+  <div class="intro-tl on"><span class="term-dim">  MCP    :</span> <span class="term-ok">✓ stdio</span> <span class="term-ok">✓ /mcp</span> <span class="term-ok">✓ SKILL.md</span></div>
   <div class="intro-tl" data-at="0" data-until="8.75"> </div>
-  <div class="intro-tl term-comment" data-at="0" data-until="8.75"># Waiting for your first Cue…</div>
+  <div class="intro-tl term-comment" data-at="0" data-until="8.75"># Waiting for your first Cue (watch_cues)…</div>
   <div class="intro-tl" data-at="8.75"> </div>
-  <div class="intro-tl" data-at="8.75"><span class="term-info">▶ [agentcue]</span> Running <span class="term-bold">agy</span> <span class="term-dim">· 1 pin</span></div>
-  <div class="intro-tl" data-at="9.0"><span class="term-prompt">$</span> <span class="term-cmd">agy --dangerously-skip-permissions -p "&lt;cue&gt;"</span></div>
+  <div class="intro-tl" data-at="8.75"><span class="term-info">▶ [mcp]</span> <span class="term-bold">watch_cues()</span> received <span class="term-dim">· 1 pin</span></div>
+  <div class="intro-tl" data-at="9.0"><span class="term-prompt">agent →</span> <span class="term-cmd">ack_cue({ cueId: "cue_1" })</span></div>
   <div class="intro-tl intro-term-payload" data-at="9.25"><span class="term-bold">#1</span> button.cta <span class="term-dim">src/App.tsx:12</span>
    <span data-i="termNote"></span></div>
   <div class="intro-tl" data-at="9.8"><span class="term-running">⟳ editing src/App.tsx…</span></div>
   <div class="intro-tl" data-at="10.4"><span class="intro-diff-del">- className="bg-blue-600"</span></div>
   <div class="intro-tl" data-at="10.55"><span class="intro-diff-add">+ className="bg-emerald-500"</span></div>
-  <div class="intro-tl" data-at="11.0"><span class="term-ok">✓ [agentcue]</span> <span class="term-bold">agy</span> done <span class="term-dim">(2.4s)</span> · HMR reloaded<span class="term-cursor" aria-hidden="true"></span></div>
+  <div class="intro-tl" data-at="11.0"><span class="term-ok">✓ [mcp]</span> <span class="term-bold">resolve_cue</span> done <span class="term-dim">(2.4s)</span> · HMR reloaded<span class="term-cursor" aria-hidden="true"></span></div>
 </div>
 `;
 

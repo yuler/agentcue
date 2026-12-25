@@ -55,6 +55,7 @@ declare namespace chrome {
       id?: number;
       url?: string;
       title?: string;
+      active?: boolean;
     }
 
     interface TabChangeInfo {
@@ -138,5 +139,18 @@ declare namespace chrome {
         ) => void
       ): void;
     };
+  }
+
+  namespace notifications {
+    interface NotificationOptions {
+      type: "basic";
+      iconUrl: string;
+      title: string;
+      message: string;
+    }
+    function create(
+      notificationId: string,
+      options: NotificationOptions
+    ): Promise<string> | void;
   }
 }

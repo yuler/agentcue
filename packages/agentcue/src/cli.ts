@@ -1,179 +1,471 @@
-import { resolve } from "node:path";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import {
+  clearDaemonMeta,
+  createDaemonClient,
+  DEFAULT_DAEMON_HOST,
+  DEFAULT_DAEMON_PORT,
+  ensureDaemon,
+  probeDaemon,
+  stopDaemon,
+  writeDaemonMeta,
+} from "./server/daemon.ts";
+import { createAgentcueMcpServer } from "./server/mcp.ts";
 import { startServer } from "./server/server.ts";
-import { SUPPORTED_AGENTS, type AgentId } from "./shared/types.ts";
+import { AGENTCUE_SKILL_MD, renderMcpSetupGuide } from "./server/skill.ts";
+import { formatCuePrompt } from "./shared/prompt.ts";
+import type { CueStatus } from "./shared/types.ts";
 import { getAgentcueVersion } from "./shared/version.ts";
 
-interface CliArgs {
+interface ParsedFlags {
+  command: string;
+  positional: string[];
   port: number;
   host: string;
-  cwd: string;
-  defaultAgent?: AgentId;
   token?: string;
-  unsafeSkipPermissions: boolean;
+  stateFile?: string;
+  daemon: boolean;
+  noAutoStart: boolean;
+  status?: CueStatus | "open" | "all";
+  origin?: string;
+  projectRoot?: string;
+  sessionId?: string;
+  timeoutMs?: number;
+  pins?: string[];
+  summary?: string;
+  reason?: string;
+  json: boolean;
+  all: boolean;
+  install?: string | boolean;
   help: boolean;
   version: boolean;
 }
 
-function parseCliArgs(argv: string[]): CliArgs {
-  let port = Number(process.env.AGENTCUE_PORT) || 4318;
-  let host = "127.0.0.1";
-  let cwd = process.cwd();
-  let defaultAgent: AgentId | undefined;
-  let token = process.env.AGENTCUE_TOKEN?.trim() || undefined;
-  let unsafeSkipPermissions = true;
-  let help = false;
-  let version = false;
+const KNOWN_COMMANDS = new Set([
+  "serve",
+  "mcp",
+  "status",
+  "stop",
+  "list",
+  "get",
+  "watch",
+  "ack",
+  "resolve",
+  "dismiss",
+  "clear",
+  "skill",
+  "init",
+  "setup",
+]);
 
-  for (let i = 0; i < argv.length; i++) {
+function parseArgs(argv: string[]): ParsedFlags {
+  const result: ParsedFlags = {
+    command: "serve",
+    positional: [],
+    port: DEFAULT_DAEMON_PORT,
+    host: DEFAULT_DAEMON_HOST,
+    daemon: false,
+    noAutoStart: false,
+    json: false,
+    all: false,
+    help: false,
+    version: false,
+  };
+
+  let i = 0;
+  if (argv[0] && !argv[0].startsWith("-") && KNOWN_COMMANDS.has(argv[0])) {
+    result.command = argv[0];
+    i = 1;
+  }
+
+  for (; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "-h" || arg === "--help") {
-      help = true;
+      result.help = true;
     } else if (arg === "-v" || arg === "--version") {
-      version = true;
+      result.version = true;
     } else if (arg === "-p" || arg === "--port") {
-      port = Number(argv[++i]);
-    } else if (arg.startsWith("--port=")) {
-      port = Number(arg.split("=")[1]);
-    } else if (arg === "--host") {
-      host = argv[++i];
-    } else if (arg === "-C" || arg === "--cwd") {
-      cwd = resolve(argv[++i]);
-    } else if (arg === "-a" || arg === "--agent") {
-      const candidate = argv[++i] as AgentId;
-      if (SUPPORTED_AGENTS.includes(candidate)) defaultAgent = candidate;
-    } else if (arg === "--token") {
-      token = argv[++i]?.trim() || undefined;
-    } else if (arg.startsWith("--token=")) {
-      token = arg.slice("--token=".length).trim() || undefined;
-    } else if (arg === "--unsafe-skip-permissions") {
-      unsafeSkipPermissions = true;
-    } else if (arg === "--safe") {
-      unsafeSkipPermissions = false;
-    } else if (!arg.startsWith("-")) {
-      const normalized = arg === "cursor" ? "cursor-agent" : arg;
-      if (SUPPORTED_AGENTS.includes(normalized as AgentId)) {
-        defaultAgent = normalized as AgentId;
+      const next = Number(argv[++i]);
+      if (!Number.isInteger(next) || next < 0 || next > 65535) {
+        throw new Error(`Invalid port: ${argv[i]}`);
       }
+      result.port = next;
+    } else if (arg === "--host") {
+      result.host = argv[++i] || DEFAULT_DAEMON_HOST;
+    } else if (arg === "--token") {
+      result.token = argv[++i] || "";
+    } else if (arg === "--state-file") {
+      result.stateFile = argv[++i] || "";
+    } else if (arg === "--daemon") {
+      result.daemon = true;
+    } else if (arg === "--no-auto-start") {
+      result.noAutoStart = true;
+    } else if (arg === "--status") {
+      result.status = argv[++i] as CueStatus | "open" | "all";
+    } else if (arg === "--origin") {
+      result.origin = argv[++i];
+    } else if (arg === "--project" || arg === "--project-root") {
+      result.projectRoot = argv[++i];
+    } else if (arg === "--session") {
+      result.sessionId = argv[++i];
+    } else if (arg === "--timeout") {
+      const n = Number(argv[++i]);
+      if (!Number.isFinite(n) || n <= 0) {
+        throw new Error(`Invalid timeout: ${argv[i]}`);
+      }
+      result.timeoutMs = n;
+    } else if (arg === "--pins") {
+      const raw = argv[++i] || "";
+      result.pins = raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+    } else if (arg === "--summary") {
+      result.summary = argv[++i] || "";
+    } else if (arg === "--reason") {
+      result.reason = argv[++i] || "";
+    } else if (arg === "--json") {
+      result.json = true;
+    } else if (arg === "--all") {
+      result.all = true;
+    } else if (arg === "--install") {
+      const peek = argv[i + 1];
+      if (peek && !peek.startsWith("-")) {
+        result.install = argv[++i];
+      } else {
+        result.install = true;
+      }
+    } else if (!arg.startsWith("-")) {
+      result.positional.push(arg);
+    } else {
+      throw new Error(`Unknown option: ${arg}`);
     }
   }
 
-  return {
-    port,
-    host,
-    cwd,
-    defaultAgent,
-    token,
-    unsafeSkipPermissions,
-    help,
-    version,
-  };
+  return result;
 }
 
 function printHelp() {
   console.log(`
-agentcue — Pick DOM elements in the browser and push Cues directly to your Agent CLI.
+  agentcue — Local Cue daemon, MCP server, and Agent Skill for browser UI edits
 
-Usage:
-  agentcue [agent] [options]
+  Usage:
+    agentcue [serve] [options]           Start the local Cue daemon (default :4318)
+    agentcue mcp [options]               Run stdio MCP server (auto-starts daemon)
+    agentcue status                      Show daemon status & active sessions
+    agentcue stop                        Stop the background daemon
+    agentcue list [--status open|all]    List Cues from the daemon
+    agentcue get <cueId>                 Print full DOM & source context for a Cue
+    agentcue watch [--timeout 30000]     Wait for new pending Cues
+    agentcue ack <cueId> [--pins ...]    Mark Cue / Pins as acknowledged
+    agentcue resolve <cueId> [--summary] Mark Cue / Pins as resolved
+    agentcue dismiss <cueId> [--reason]  Mark Cue / Pins as dismissed
+    agentcue clear [--all]               Clear completed (or all) Cues
+    agentcue skill [--install [dir]]     Print or install built-in SKILL.md
+    agentcue init [--install]            Print MCP config & install Agent Skill
 
-Agents:
-  agy | claude | cursor-agent | codex | pi
-
-Options:
-  -p, --port <port>            Local bridge port (default: 4318)
-  -a, --agent <agent>          Default selected Agent Target
-  -C, --cwd <dir>              Target workspace directory (default: current directory)
-  --host <host>                Bind host (default: 127.0.0.1)
-  --token <token>              Require authentication token for bridge API requests
-  --unsafe-skip-permissions    Pass agent CLI permission bypass flags (default)
-  --safe                       Omit those flags and keep each CLI's own prompts
-  -v, --version                Show version number
-  -h, --help                   Show this help message
+  Options:
+    -p, --port <number>   Daemon port (default: 4318)
+        --host <addr>     Bind host (default: 127.0.0.1)
+        --token <secret>  Require token auth for API & MCP (or AGENTCUE_TOKEN)
+        --origin <url>    Filter Cues by page origin
+        --project <path>  Filter Cues by projectRoot
+        --json            Machine-readable JSON output
+    -v, --version         Show version
+    -h, --help            Show help
 `);
 }
 
-async function main() {
-  const args = parseCliArgs(process.argv.slice(2));
-  if (args.help) {
-    printHelp();
-    return;
-  }
-  if (args.version) {
-    console.log(getAgentcueVersion());
-    return;
-  }
+async function runServe(flags: ParsedFlags) {
+  const token = flags.token ?? process.env.AGENTCUE_TOKEN;
+  const running = await startServer({
+    host: flags.host,
+    port: flags.port,
+    token,
+    stateFile: flags.stateFile || undefined,
+  });
 
-  let running: Awaited<ReturnType<typeof startServer>> | undefined;
-  let candidatePort = args.port;
-  for (let attempt = 0; attempt < 10; attempt++) {
-    try {
-      running = await startServer({
-        port: candidatePort,
-        host: args.host,
-        cwd: args.cwd,
-        defaultAgent: args.defaultAgent,
-        token: args.token,
-        unsafeSkipPermissions: args.unsafeSkipPermissions,
-      });
-      break;
-    } catch (err) {
-      if (
-        err &&
-        typeof err === "object" &&
-        "code" in err &&
-        err.code === "EADDRINUSE"
-      ) {
-        candidatePort += 1;
-        continue;
-      }
-      throw err;
-    }
-  }
-  if (!running) {
-    throw new Error(`Could not find an open port starting from ${args.port}`);
-  }
+  writeDaemonMeta({
+    pid: process.pid,
+    host: running.host,
+    port: running.port,
+    origin: running.origin,
+    version: getAgentcueVersion(),
+    startedAt: Date.now(),
+  });
 
-  const state = running.dispatcher.getState();
-  const agentList = SUPPORTED_AGENTS.map((a) =>
-    state.agents.includes(a) ? `\x1b[32m✓ ${a}\x1b[0m` : `\x1b[90m✗ ${a}\x1b[0m`
-  ).join("  ");
-
-  if (process.env.AGENTCUE_DEV === "1") {
+  if (!flags.daemon) {
+    const scriptTag = `<script src="${running.origin}/client.js"></script>`;
+    console.log("");
     console.log(
-      `  \x1b[36m➜\x1b[0m  \x1b[1mCLI       \x1b[0m \x1b[36m${running.origin}\x1b[0m  ·  ${agentList}`
+      `  \x1b[36m✦\x1b[0m  \x1b[1magentcue daemon\x1b[0m \x1b[90mv${getAgentcueVersion()}\x1b[0m`
     );
-  } else {
-    const tokenAttr = args.token
-      ? ` data-token=${JSON.stringify(args.token)}`
-      : "";
-    const scriptTag = `<script src="${running.origin}/client.js"${tokenAttr}></script>`;
-    const bookmarkletInit = args.token
-      ? `window.__AGENTCUE_TOKEN__=${JSON.stringify(args.token)};`
-      : "";
-    const bookmarklet = `javascript:(()=>{${bookmarkletInit}const s=document.createElement('script');s.src='${running.origin}/client.js?t='+Date.now();document.head.appendChild(s);})()`;
-    const tokenLine = args.token ? `\n  Token     : ${args.token}` : "";
-
-    console.log(`
-\x1b[1m\x1b[36m✦ agentcue\x1b[0m \x1b[90mv${getAgentcueVersion()}\x1b[0m bridge listening on \x1b[1m${running.origin}\x1b[0m
-  Workspace : ${state.cwd}
-  Agents    : ${agentList}${tokenLine}
-
-\x1b[1m1) Add to any local dev app (HTML / Vite / Next / Vue / Svelte):\x1b[0m
-   ${scriptTag}
-
-\x1b[1m2) Or run as a zero-config Bookmarklet URL:\x1b[0m
-   ${bookmarklet}
-
-\x1b[90mShortcuts: Cmd/Ctrl+Shift+F activate · Enter save Pin · S (or Cmd/Ctrl+Enter) send · C copy · X clear · H hide · Esc collapse\x1b[0m
-`);
+    console.log(`  \x1b[90mHTTP / SSE:\x1b[0m ${running.origin}`);
+    console.log(`  \x1b[90mMCP HTTP:  \x1b[0m ${running.origin}/mcp`);
+    console.log(`  \x1b[90mMCP stdio: \x1b[0m npx agentcue mcp`);
+    console.log(`  \x1b[90mScript tag:\x1b[0m ${scriptTag}`);
+    console.log("");
   }
 
   const shutdown = () => {
-    console.log("\nShutting down agentcue…");
+    clearDaemonMeta(process.pid);
     void running.close().finally(() => process.exit(0));
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);
 }
 
-void main();
+async function runMcp(flags: ParsedFlags) {
+  const token = flags.token ?? process.env.AGENTCUE_TOKEN;
+  const origin = `http://${flags.host}:${flags.port}`;
+
+  if (!flags.noAutoStart) {
+    await ensureDaemon({
+      host: flags.host,
+      port: flags.port,
+      token,
+      stateFile: flags.stateFile,
+    });
+  }
+
+  const client = createDaemonClient(origin, token);
+  const mcpServer = createAgentcueMcpServer(client);
+  const transport = new StdioServerTransport();
+  await mcpServer.connect(transport);
+}
+
+async function getReadyClient(flags: ParsedFlags) {
+  const token = flags.token ?? process.env.AGENTCUE_TOKEN;
+  const origin = `http://${flags.host}:${flags.port}`;
+  if (!flags.noAutoStart) {
+    await ensureDaemon({
+      host: flags.host,
+      port: flags.port,
+      token,
+      stateFile: flags.stateFile,
+    });
+  }
+  return createDaemonClient(origin, token);
+}
+
+function installSkillFile(targetArg: string | boolean): string {
+  const baseDir =
+    typeof targetArg === "string"
+      ? resolve(process.cwd(), targetArg)
+      : join(process.cwd(), ".agents", "skills", "agentcue");
+  const skillPath = baseDir.endsWith("SKILL.md")
+    ? baseDir
+    : join(baseDir, "SKILL.md");
+  mkdirSync(dirname(skillPath), { recursive: true });
+  writeFileSync(skillPath, AGENTCUE_SKILL_MD, "utf-8");
+  return skillPath;
+}
+
+async function main() {
+  let flags: ParsedFlags;
+  try {
+    flags = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    console.error(
+      `[agentcue] ${err instanceof Error ? err.message : String(err)}`
+    );
+    process.exit(1);
+  }
+
+  if (flags.version) {
+    console.log(getAgentcueVersion());
+    return;
+  }
+  if (flags.help) {
+    printHelp();
+    return;
+  }
+
+  const token = flags.token ?? process.env.AGENTCUE_TOKEN;
+  const origin = `http://${flags.host}:${flags.port}`;
+
+  switch (flags.command) {
+    case "serve":
+      await runServe(flags);
+      return;
+
+    case "mcp":
+      await runMcp(flags);
+      return;
+
+    case "status": {
+      const health = await probeDaemon(origin, token);
+      if (!health) {
+        if (flags.json) {
+          console.log(JSON.stringify({ running: false, origin }));
+        } else {
+          console.log(`agentcue daemon is not running at ${origin}`);
+        }
+        process.exitCode = 1;
+        return;
+      }
+      const client = createDaemonClient(origin, token);
+      const state = await client.getState();
+      if (flags.json) {
+        console.log(JSON.stringify({ running: true, origin, health, state }, null, 2));
+      } else {
+        console.log(
+          `agentcue daemon v${health.version} running at ${origin} (pid ${health.pid})`
+        );
+        console.log(
+          `Sessions: ${state.sessions.length} · Pending: ${state.pendingCount} · Acknowledged: ${state.acknowledgedCount}`
+        );
+        for (const s of state.sessions) {
+          console.log(
+            `  - ${s.pageOrigin}${s.projectRoot ? ` (${s.projectRoot})` : ""}: pending=${s.pendingCount}, ack=${s.acknowledgedCount}`
+          );
+        }
+      }
+      return;
+    }
+
+    case "stop": {
+      const res = await stopDaemon({
+        host: flags.host,
+        port: flags.port,
+        token,
+      });
+      if (flags.json) {
+        console.log(JSON.stringify(res));
+      } else if (res.stopped) {
+        console.log(`Stopped agentcue daemon (pid ${res.pid})`);
+      } else {
+        console.log("No running agentcue daemon found.");
+      }
+      return;
+    }
+
+    case "list": {
+      const client = await getReadyClient(flags);
+      const cues = await client.listCues({
+        status: flags.status ?? "open",
+        origin: flags.origin,
+        projectRoot: flags.projectRoot,
+        sessionId: flags.sessionId,
+      });
+      if (flags.json) {
+        console.log(JSON.stringify({ cues }, null, 2));
+      } else if (cues.length === 0) {
+        console.log("No matching Cues.");
+      } else {
+        for (const cue of cues) {
+          const notes = cue.pins.map((p) => `#${p.index}[${p.status}] ${p.note}`).join(" | ");
+          console.log(`${cue.id} [${cue.status}] ${cue.pageOrigin} (${cue.pins.length} pins): ${notes}`);
+        }
+      }
+      return;
+    }
+
+    case "get": {
+      const cueId = flags.positional[0];
+      if (!cueId) throw new Error("Usage: agentcue get <cueId>");
+      const client = await getReadyClient(flags);
+      const cue = await client.getCue(cueId);
+      if (!cue) {
+        console.error(`Cue "${cueId}" not found.`);
+        process.exit(1);
+      }
+      if (flags.json) {
+        console.log(JSON.stringify({ cue }, null, 2));
+      } else {
+        console.log(formatCuePrompt(cue));
+      }
+      return;
+    }
+
+    case "watch": {
+      const client = await getReadyClient(flags);
+      const cues = await client.watchCues({
+        origin: flags.origin,
+        projectRoot: flags.projectRoot,
+        sessionId: flags.sessionId,
+        timeoutMs: flags.timeoutMs ?? 30_000,
+      });
+      if (flags.json) {
+        console.log(JSON.stringify({ cues, timedOut: cues.length === 0 }, null, 2));
+      } else if (cues.length === 0) {
+        console.log("No new Cues arrived before timeout.");
+      } else {
+        console.log(cues.map((c) => formatCuePrompt(c)).join("\n---\n\n"));
+      }
+      return;
+    }
+
+    case "ack": {
+      const cueId = flags.positional[0];
+      if (!cueId) throw new Error("Usage: agentcue ack <cueId> [--pins id1,id2]");
+      const client = await getReadyClient(flags);
+      const cue = await client.ackCue(cueId, flags.pins);
+      console.log(flags.json ? JSON.stringify({ cue }, null, 2) : `Acknowledged ${cue.id} (${cue.status})`);
+      return;
+    }
+
+    case "resolve": {
+      const cueId = flags.positional[0];
+      if (!cueId) throw new Error("Usage: agentcue resolve <cueId> [--summary ...]");
+      const client = await getReadyClient(flags);
+      const cue = await client.resolveCue(cueId, {
+        pinIds: flags.pins,
+        summary: flags.summary,
+      });
+      console.log(flags.json ? JSON.stringify({ cue }, null, 2) : `Resolved ${cue.id} (${cue.status})`);
+      return;
+    }
+
+    case "dismiss": {
+      const cueId = flags.positional[0];
+      if (!cueId) throw new Error("Usage: agentcue dismiss <cueId> [--reason ...]");
+      const client = await getReadyClient(flags);
+      const cue = await client.dismissCue(cueId, {
+        pinIds: flags.pins,
+        reason: flags.reason,
+      });
+      console.log(flags.json ? JSON.stringify({ cue }, null, 2) : `Dismissed ${cue.id} (${cue.status})`);
+      return;
+    }
+
+    case "clear": {
+      const client = await getReadyClient(flags);
+      const removed = await client.clearCues({
+        origin: flags.origin,
+        projectRoot: flags.projectRoot,
+        onlyCompleted: !flags.all,
+      });
+      console.log(flags.json ? JSON.stringify({ removed }) : `Cleared ${removed} Cue(s).`);
+      return;
+    }
+
+    case "skill": {
+      if (flags.install) {
+        const path = installSkillFile(flags.install);
+        console.log(`Installed agentcue SKILL.md to ${path}`);
+      } else {
+        process.stdout.write(AGENTCUE_SKILL_MD);
+      }
+      return;
+    }
+
+    case "init":
+    case "setup": {
+      console.log(renderMcpSetupGuide(flags.port));
+      if (flags.install) {
+        const path = installSkillFile(flags.install);
+        console.log(`Installed agentcue SKILL.md to ${path}`);
+      }
+      return;
+    }
+  }
+}
+
+main().catch((err) => {
+  console.error(
+    `[agentcue] ${err instanceof Error ? err.message : String(err)}`
+  );
+  process.exit(1);
+});
