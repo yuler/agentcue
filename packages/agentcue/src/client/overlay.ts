@@ -17,6 +17,7 @@ import {
 import { createChannelPicker } from "./channel-picker.ts";
 import { createOverlayFeedback } from "./feedback.ts";
 import { handleOverlayKeydown } from "./shortcuts.ts";
+import { createToolbarPositionController } from "./toolbar-position.ts";
 import {
   createHttpBridgeTransport,
   type MountOverlayOptions,
@@ -59,6 +60,8 @@ export function mountOverlay(
     launcherDot,
     launcherText,
     launcherCount,
+    capsuleWrap,
+    dragGrip,
     capsule,
     statusPill,
     statusDot,
@@ -116,6 +119,19 @@ export function mountOverlay(
     pageOrigin: window.location.origin,
   });
 
+  const toolbarPosition = createToolbarPositionController({
+    capsuleWrap,
+    launcherBtn,
+    capsule,
+    dragGrip,
+    channelMenu,
+    isActive: () => active,
+    onDragStart: () => {
+      channelPicker.closeMenu();
+      updateHoverBox(null);
+    },
+  });
+
   function renderStatus() {
     const { dotClass, label, statusTip, compactText } = computeStatusView(
       connected,
@@ -131,6 +147,7 @@ export function mountOverlay(
     syncBtn.textContent = `Sync ${offlineQueueCount}`;
     channelPicker.update(connected, serverState?.watchers ?? []);
     if (hideLauncherWhenIdle) renderControls();
+    toolbarPosition.reclamp();
   }
 
   function renderControls() {
@@ -275,6 +292,8 @@ export function mountOverlay(
       renderControls();
     }
     if (changed) onActiveChange?.(active);
+    toolbarPosition.reclamp();
+    requestAnimationFrame(() => toolbarPosition.reclamp());
   }
 
   function clearAllPins() {
@@ -461,8 +480,16 @@ export function mountOverlay(
   onWindow(
     "mousemove",
     (e) => {
-      if (!active || !pickMode || activePinId !== null || isOverlayEvent(e)) {
-        if (isOverlayEvent(e)) updateHoverBox(null);
+      if (
+        !active ||
+        !pickMode ||
+        activePinId !== null ||
+        toolbarPosition.isDragging() ||
+        isOverlayEvent(e)
+      ) {
+        if (isOverlayEvent(e) || toolbarPosition.isDragging()) {
+          updateHoverBox(null);
+        }
         return;
       }
       const raw = document.elementFromPoint(e.clientX, e.clientY);
@@ -487,7 +514,13 @@ export function mountOverlay(
       evtName,
       (e) => {
         if (requireTrustedSend && !e.isTrusted) return;
-        if (!active || !pickMode || isOverlayEvent(e)) return;
+        if (
+          !active ||
+          !pickMode ||
+          toolbarPosition.isDragging() ||
+          isOverlayEvent(e)
+        )
+          return;
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
@@ -538,6 +571,7 @@ export function mountOverlay(
     rafPending = true;
     requestAnimationFrame(() => {
       rafPending = false;
+      toolbarPosition.reclamp();
       if (pins.length > 0 || submittedEls.size > 0) renderPins(false);
       if (active && pickMode && hoveredEl) updateHoverBox(hoveredEl);
     });
@@ -625,6 +659,7 @@ export function mountOverlay(
     destroy: () => {
       feedback.dispose();
       channelPicker.dispose();
+      toolbarPosition.dispose();
       unsubscribeEvents();
       unsubscribeOffline?.();
       for (const cleanup of windowCleanups) cleanup();

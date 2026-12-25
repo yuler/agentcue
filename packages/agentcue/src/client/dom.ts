@@ -1,5 +1,6 @@
 import { CHANNEL_PICKER_CSS } from "./channel-picker.ts";
 import { OVERLAY_CSS } from "./styles.ts";
+import { TOOLBAR_POSITION_CSS } from "./toolbar-position.ts";
 import { extractPinContext, type FrameworkHints } from "./extract.ts";
 import type {
   CuePayload,
@@ -377,7 +378,7 @@ export function createOverlayDom(
   const shadow = host.attachShadow({ mode: shadowMode });
 
   shadow.innerHTML = `
-    <style>${OVERLAY_CSS}\n${CHANNEL_PICKER_CSS}</style>
+    <style>${OVERLAY_CSS}\n${CHANNEL_PICKER_CSS}\n${TOOLBAR_POSITION_CSS}</style>
     <div class="hover-box" id="hoverBox"></div>
     <div class="hover-tag" id="hoverTag"></div>
     <div class="pins-layer" id="pinsLayer"></div>
@@ -398,7 +399,7 @@ export function createOverlayDom(
         </div>
       </div>
     </div>
-    <div class="capsule-wrap">
+    <div class="capsule-wrap" id="capsuleWrap">
       <div class="toolbar-stage">
         <button class="launcher" id="launcherBtn" title="Activate agentcue (${activateKeyLabel})">
           <span class="status-dot offline" id="launcherDot"></span>
@@ -411,6 +412,13 @@ export function createOverlayDom(
         </button>
         <div class="capsule" id="capsule">
           <div class="capsule-inner">
+            <div class="drag-grip" id="dragGrip" data-tip="Drag · Double-click to reset" aria-label="Drag toolbar">
+              <svg viewBox="0 0 12 18" fill="currentColor" aria-hidden="true">
+                <circle cx="3.5" cy="4" r="1.25"/><circle cx="8.5" cy="4" r="1.25"/>
+                <circle cx="3.5" cy="9" r="1.25"/><circle cx="8.5" cy="9" r="1.25"/>
+                <circle cx="3.5" cy="14" r="1.25"/><circle cx="8.5" cy="14" r="1.25"/>
+              </svg>
+            </div>
             <button class="tool-btn" id="pickBtn" data-tip="Pick Mode · P">${ICON_PAUSE}</button>
             <button class="tool-btn" id="hideBtn" data-tip="Hide Pins · H" disabled>${ICON_EYE}</button>
             <button class="tool-btn copy-btn" id="copyBtn" data-tip="Copy Markdown · C" disabled>
@@ -473,6 +481,8 @@ export function createOverlayDom(
     launcherDot: $<HTMLSpanElement>("launcherDot"),
     launcherText: $<HTMLSpanElement>("launcherText"),
     launcherCount: $<HTMLSpanElement>("launcherCount"),
+    capsuleWrap: $<HTMLDivElement>("capsuleWrap"),
+    dragGrip: $<HTMLDivElement>("dragGrip"),
     capsule: $<HTMLDivElement>("capsule"),
     statusPill: $<HTMLButtonElement>("statusPill"),
     statusDot: $<HTMLSpanElement>("statusDot"),

@@ -221,7 +221,8 @@ export const OVERLAY_CSS = `
   min-width: 42px; height: 42px; padding: 0 13px;
   background: rgba(22, 22, 26, 0.95); backdrop-filter: blur(18px);
   border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 999px;
-  color: #f4f4f6; font-size: 13px; font-weight: 600; cursor: pointer;
+  color: #f4f4f6; font-size: 13px; font-weight: 600; cursor: grab;
+  touch-action: none; user-select: none;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.48);
   opacity: 1; visibility: visible; transform: scale(1);
   transform-origin: center;
@@ -286,6 +287,7 @@ export const OVERLAY_CSS = `
   border: 1px solid rgba(255, 255, 255, 0.11); border-radius: 999px;
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
   max-width: 42px; opacity: 0; visibility: hidden;
+  touch-action: none; user-select: none;
   transform: scaleX(0.6) scaleY(0.82);
   transform-origin: calc(100% - 21px) 50%;
   transition:
@@ -296,7 +298,7 @@ export const OVERLAY_CSS = `
 }
 .capsule.expanded {
   pointer-events: auto;
-  max-width: 460px; opacity: 1; visibility: visible;
+  max-width: 500px; opacity: 1; visibility: visible;
   transform: scaleX(1) scaleY(1);
   transition:
     max-width 300ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -439,7 +441,8 @@ export const OVERLAY_CSS = `
 }
 .send-count:empty { display: none; }
 
-.tool-btn[data-tip]::after {
+.tool-btn[data-tip]::after,
+.drag-grip[data-tip]::after {
   content: attr(data-tip);
   position: absolute; bottom: calc(100% + 9px); left: 50%;
   transform: translateX(-50%) translateY(4px) scale(0.95);
@@ -451,7 +454,8 @@ export const OVERLAY_CSS = `
   pointer-events: none; opacity: 0; visibility: hidden;
   transition: opacity 120ms ease, transform 120ms ease, visibility 0s linear 120ms;
 }
-.tool-btn[data-tip]:hover::after {
+.tool-btn[data-tip]:hover::after,
+.drag-grip[data-tip]:hover::after {
   opacity: 1; visibility: visible;
   transform: translateX(-50%) translateY(0) scale(1);
   transition: opacity 120ms ease 80ms, transform 120ms ease 80ms, visibility 0s linear 80ms;
