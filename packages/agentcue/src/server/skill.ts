@@ -1,3 +1,7 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+
 export const AGENTCUE_SKILL_MD = `---
 name: agentcue
 description: Consume visual UI edit Cues (DOM Pins + notes) submitted from the browser via the local agentcue daemon (MCP or CLI) and report status back live.
@@ -79,8 +83,49 @@ export function renderMcpSetupGuide(port = 4318): string {
     "3) Streamable HTTP endpoint (when daemon is running):",
     `   http://127.0.0.1:${port}/mcp`,
     "",
-    "4) Install Agent Skill into current project:",
+    "4) Install Agent Skill globally (~/.agents/skills/agentcue/SKILL.md):",
     "   npx agentcue skill --install",
     "",
   ].join("\n");
+}
+
+export interface InstallSkillOptions {
+  local?: boolean;
+  cwd?: string;
+  homeDir?: string;
+}
+
+export function resolveSkillInstallPath(
+  targetArg: string | boolean,
+  options?: InstallSkillOptions
+): string {
+  const home = options?.homeDir ?? homedir();
+  const cwd = options?.cwd ?? process.cwd();
+  let baseDir: string;
+
+  if (typeof targetArg === "string") {
+    if (targetArg === "~") {
+      baseDir = home;
+    } else if (targetArg.startsWith("~/")) {
+      baseDir = join(home, targetArg.slice(2));
+    } else {
+      baseDir = resolve(cwd, targetArg);
+    }
+  } else if (options?.local) {
+    baseDir = join(cwd, ".agents", "skills", "agentcue");
+  } else {
+    baseDir = join(home, ".agents", "skills", "agentcue");
+  }
+
+  return baseDir.endsWith("SKILL.md") ? baseDir : join(baseDir, "SKILL.md");
+}
+
+export function installSkillFile(
+  targetArg: string | boolean,
+  options?: InstallSkillOptions
+): string {
+  const skillPath = resolveSkillInstallPath(targetArg, options);
+  mkdirSync(dirname(skillPath), { recursive: true });
+  writeFileSync(skillPath, AGENTCUE_SKILL_MD, "utf-8");
+  return skillPath;
 }

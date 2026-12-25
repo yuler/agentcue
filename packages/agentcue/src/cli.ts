@@ -1,5 +1,3 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
   clearDaemonMeta,
@@ -14,7 +12,11 @@ import {
 } from "./server/daemon.ts";
 import { createAgentcueMcpServer } from "./server/mcp.ts";
 import { startServer } from "./server/server.ts";
-import { AGENTCUE_SKILL_MD, renderMcpSetupGuide } from "./server/skill.ts";
+import {
+  AGENTCUE_SKILL_MD,
+  installSkillFile,
+  renderMcpSetupGuide,
+} from "./server/skill.ts";
 import { formatCuePrompt } from "./shared/prompt.ts";
 import type { CueStatus } from "./shared/types.ts";
 import { getAgentcueVersion } from "./shared/version.ts";
@@ -39,6 +41,7 @@ interface ParsedFlags {
   json: boolean;
   all: boolean;
   install?: string | boolean;
+  local: boolean;
   help: boolean;
   version: boolean;
 }
@@ -70,6 +73,7 @@ function parseArgs(argv: string[]): ParsedFlags {
     noAutoStart: false,
     json: false,
     all: false,
+    local: false,
     help: false,
     version: false,
   };
@@ -137,6 +141,8 @@ function parseArgs(argv: string[]): ParsedFlags {
       } else {
         result.install = true;
       }
+    } else if (arg === "--local") {
+      result.local = true;
     } else if (!arg.startsWith("-")) {
       result.positional.push(arg);
     } else {
@@ -163,8 +169,9 @@ function printHelp() {
     agentcue resolve <cueId> [--summary] Mark Cue / Pins as resolved
     agentcue dismiss <cueId> [--reason]  Mark Cue / Pins as dismissed
     agentcue clear [--all]               Clear completed (or all) Cues
-    agentcue skill [--install [dir]]     Print or install built-in SKILL.md
-    agentcue init [--install]            Print MCP config & install Agent Skill
+    agentcue skill [--install [dir]] [--local]
+                                         Print or install SKILL.md (default: ~/.agents/skills/agentcue)
+    agentcue init [--install] [--local]  Print MCP config & install Agent Skill
 
   Options:
     -p, --port <number>   Daemon port (default: 4318)
@@ -172,6 +179,7 @@ function printHelp() {
         --token <secret>  Require token auth for API & MCP (or AGENTCUE_TOKEN)
         --origin <url>    Filter Cues by page origin
         --project <path>  Filter Cues by projectRoot
+        --local           Install Agent Skill into current repo (.agents/skills/agentcue)
         --json            Machine-readable JSON output
     -v, --version         Show version
     -h, --help            Show help
@@ -248,19 +256,6 @@ async function getReadyClient(flags: ParsedFlags) {
     });
   }
   return createDaemonClient(origin, token);
-}
-
-function installSkillFile(targetArg: string | boolean): string {
-  const baseDir =
-    typeof targetArg === "string"
-      ? resolve(process.cwd(), targetArg)
-      : join(process.cwd(), ".agents", "skills", "agentcue");
-  const skillPath = baseDir.endsWith("SKILL.md")
-    ? baseDir
-    : join(baseDir, "SKILL.md");
-  mkdirSync(dirname(skillPath), { recursive: true });
-  writeFileSync(skillPath, AGENTCUE_SKILL_MD, "utf-8");
-  return skillPath;
 }
 
 async function main() {
@@ -467,7 +462,7 @@ async function main() {
 
     case "skill": {
       if (flags.install) {
-        const path = installSkillFile(flags.install);
+        const path = installSkillFile(flags.install, { local: flags.local });
         console.log(`Installed agentcue SKILL.md to ${path}`);
       } else {
         process.stdout.write(AGENTCUE_SKILL_MD);
@@ -479,7 +474,7 @@ async function main() {
     case "setup": {
       console.log(renderMcpSetupGuide(flags.port));
       if (flags.install) {
-        const path = installSkillFile(flags.install);
+        const path = installSkillFile(flags.install, { local: flags.local });
         console.log(`Installed agentcue SKILL.md to ${path}`);
       }
       return;
