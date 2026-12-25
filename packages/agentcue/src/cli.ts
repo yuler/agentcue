@@ -17,6 +17,7 @@ import {
   installSkillFile,
   renderMcpSetupGuide,
 } from "./server/skill.ts";
+import { deriveDefaultChannel, normalizeChannel } from "./server/store.ts";
 import { formatCuePrompt } from "./shared/prompt.ts";
 import type { CueStatus } from "./shared/types.ts";
 import { getAgentcueVersion } from "./shared/version.ts";
@@ -34,6 +35,7 @@ interface ParsedFlags {
   origin?: string;
   projectRoot?: string;
   sessionId?: string;
+  channel?: string;
   timeoutMs?: number;
   pins?: string[];
   summary?: string;
@@ -114,6 +116,8 @@ function parseArgs(argv: string[]): ParsedFlags {
       result.projectRoot = argv[++i];
     } else if (arg === "--session") {
       result.sessionId = argv[++i];
+    } else if (arg === "-c" || arg === "--channel") {
+      result.channel = argv[++i];
     } else if (arg === "--timeout") {
       const n = Number(argv[++i]);
       if (!Number.isFinite(n) || n < 0) {
@@ -177,6 +181,7 @@ function printHelp() {
     -p, --port <number>   Daemon port (default: 4318)
         --host <addr>     Bind host (default: 127.0.0.1)
         --token <secret>  Require token auth for API & MCP (or AGENTCUE_TOKEN)
+    -c, --channel <name>  Route/filter Cues by channel (watch defaults to cwd name)
         --origin <url>    Filter Cues by page origin
         --project <path>  Filter Cues by projectRoot
         --local           Install Agent Skill into current repo (.agents/skills/agentcue)
@@ -310,11 +315,16 @@ async function main() {
           `agentcue daemon v${health.version} running at ${origin} (pid ${health.pid})`
         );
         console.log(
-          `Sessions: ${state.sessions.length} · Pending: ${state.pendingCount} · Acknowledged: ${state.acknowledgedCount}`
+          `Sessions: ${state.sessions.length} · Watchers: ${state.watchers?.length ?? 0} · Pending: ${state.pendingCount} · Acknowledged: ${state.acknowledgedCount}`
         );
+        for (const w of state.watchers ?? []) {
+          console.log(
+            `  [watcher] ${w.label}${w.origin ? ` (${w.origin})` : ""}${w.projectRoot ? ` · ${w.projectRoot}` : ""}`
+          );
+        }
         for (const s of state.sessions) {
           console.log(
-            `  - ${s.pageOrigin}${s.projectRoot ? ` (${s.projectRoot})` : ""}: pending=${s.pendingCount}, ack=${s.acknowledgedCount}`
+            `  - ${s.pageOrigin}${s.channel ? ` [${s.channel}]` : ""}${s.projectRoot ? ` (${s.projectRoot})` : ""}: pending=${s.pendingCount}, ack=${s.acknowledgedCount}`
           );
         }
       }
@@ -344,6 +354,7 @@ async function main() {
         origin: flags.origin,
         projectRoot: flags.projectRoot,
         sessionId: flags.sessionId,
+        channel: flags.channel,
       });
       if (flags.json) {
         console.log(JSON.stringify({ cues }, null, 2));
@@ -352,7 +363,8 @@ async function main() {
       } else {
         for (const cue of cues) {
           const notes = cue.pins.map((p) => `#${p.index}[${p.status}] ${p.note}`).join(" | ");
-          console.log(`${cue.id} [${cue.status}] ${cue.pageOrigin} (${cue.pins.length} pins): ${notes}`);
+          const ch = cue.channel ? ` [${cue.channel}]` : "";
+          console.log(`${cue.id} [${cue.status}]${ch} ${cue.pageOrigin} (${cue.pins.length} pins): ${notes}`);
         }
       }
       return;
@@ -381,11 +393,20 @@ async function main() {
       const onSignal = () => controller.abort();
       process.once("SIGINT", onSignal);
       process.once("SIGTERM", onSignal);
+      const explicitChannel = normalizeChannel(
+        flags.channel ?? process.env.AGENTCUE_CHANNEL
+      );
+      const resolvedChannel =
+        explicitChannel ?? deriveDefaultChannel(flags.projectRoot ?? process.cwd());
+      const watcherProjectRoot = flags.projectRoot ?? process.cwd();
       try {
         const cues = await watchUntilCues(client, {
           origin: flags.origin,
           projectRoot: flags.projectRoot,
           sessionId: flags.sessionId,
+          channel: resolvedChannel,
+          watcherProjectRoot,
+          explicitChannel: Boolean(explicitChannel),
           timeoutMs: flags.timeoutMs ?? 30_000,
           signal: controller.signal,
           onReconnect: flags.noAutoStart
@@ -454,6 +475,7 @@ async function main() {
       const removed = await client.clearCues({
         origin: flags.origin,
         projectRoot: flags.projectRoot,
+        channel: flags.channel,
         onlyCompleted: !flags.all,
       });
       console.log(flags.json ? JSON.stringify({ removed }) : `Cleared ${removed} Cue(s).`);

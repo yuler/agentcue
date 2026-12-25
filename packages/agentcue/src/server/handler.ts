@@ -310,10 +310,11 @@ export function createBridgeHandler(
     if (method === "GET" && subPath === "/api/state") {
       const origin = urlObj.searchParams.get("origin") || undefined;
       const projectRoot = urlObj.searchParams.get("projectRoot") || undefined;
+      const channel = urlObj.searchParams.get("channel") || undefined;
       sendJson(
         res,
         200,
-        options.store.getState({ origin, projectRoot }),
+        options.store.getState({ origin, projectRoot, channel }),
         corsHeaders
       );
       return;
@@ -324,6 +325,16 @@ export function createBridgeHandler(
         res,
         200,
         { sessions: options.store.listSessions() },
+        corsHeaders
+      );
+      return;
+    }
+
+    if (method === "GET" && subPath === "/api/watchers") {
+      sendJson(
+        res,
+        200,
+        { watchers: options.store.listWatchers() },
         corsHeaders
       );
       return;
@@ -391,6 +402,7 @@ export function createBridgeHandler(
         origin: urlObj.searchParams.get("origin") || undefined,
         projectRoot: urlObj.searchParams.get("projectRoot") || undefined,
         sessionId: urlObj.searchParams.get("sessionId") || undefined,
+        channel: urlObj.searchParams.get("channel") || undefined,
       });
       sendJson(res, 200, { cues }, corsHeaders);
       return;
@@ -404,11 +416,25 @@ export function createBridgeHandler(
       const includeExisting =
         urlObj.searchParams.get("includeExisting") !== "false";
 
+      const explicitChannelParam = urlObj.searchParams.get("explicitChannel");
+      const claimParam = urlObj.searchParams.get("claim");
+
       void options.store
         .watchCues({
           origin: urlObj.searchParams.get("origin") || undefined,
           projectRoot: urlObj.searchParams.get("projectRoot") || undefined,
           sessionId: urlObj.searchParams.get("sessionId") || undefined,
+          channel: urlObj.searchParams.get("channel") || undefined,
+          watcherId: urlObj.searchParams.get("watcherId") || undefined,
+          watcherProjectRoot:
+            urlObj.searchParams.get("watcherProjectRoot") || undefined,
+          explicitChannel:
+            explicitChannelParam === "true"
+              ? true
+              : explicitChannelParam === "false"
+                ? false
+                : undefined,
+          claim: claimParam === "false" ? false : undefined,
           timeoutMs: Number.isFinite(timeoutParam) ? timeoutParam : 30_000,
           includeExisting,
           signal: controller.signal,
@@ -437,6 +463,8 @@ export function createBridgeHandler(
               typeof body.projectRoot === "string"
                 ? body.projectRoot
                 : undefined,
+            channel:
+              typeof body.channel === "string" ? body.channel : undefined,
             onlyCompleted: body.onlyCompleted !== false,
           });
           sendJson(res, 200, { ok: true, removed }, corsHeaders);

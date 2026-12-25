@@ -9,6 +9,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type {
+  ActiveWatcher,
   CuePayload,
   CueSession,
   CueStatus,
@@ -19,6 +20,13 @@ import type {
   StoredPin,
 } from "../shared/types.ts";
 import { getAgentcueVersion } from "../shared/version.ts";
+import {
+  createWatcherRegistry,
+  matchesChannelTarget,
+  normalizeChannel,
+} from "./watchers.ts";
+
+export { deriveDefaultChannel, normalizeChannel } from "./watchers.ts";
 
 export const DEFAULT_AGENTCUE_DIR = join(homedir(), ".agentcue");
 export const DEFAULT_STATE_FILE = join(DEFAULT_AGENTCUE_DIR, "state.json");
@@ -43,12 +51,18 @@ export interface CueFilter {
   origin?: string;
   projectRoot?: string;
   sessionId?: string;
+  channel?: string;
 }
 
 export interface WatchCuesOptions {
   origin?: string;
   projectRoot?: string;
   sessionId?: string;
+  channel?: string;
+  watcherId?: string;
+  watcherProjectRoot?: string;
+  explicitChannel?: boolean;
+  claim?: boolean;
   timeoutMs?: number;
   includeExisting?: boolean;
   signal?: AbortSignal;
@@ -64,6 +78,7 @@ export interface CueStoreOptions {
 
 export interface CueBackend {
   listSessions(): Promise<CueSession[]> | CueSession[];
+  listWatchers(): Promise<ActiveWatcher[]> | ActiveWatcher[];
   listCues(filter?: CueFilter): Promise<StoredCue[]> | StoredCue[];
   getCue(cueId: string): Promise<StoredCue | undefined> | StoredCue | undefined;
   watchCues(opts?: WatchCuesOptions): Promise<StoredCue[]>;
@@ -79,8 +94,13 @@ export interface CueBackend {
 }
 
 export interface CueStore extends CueBackend {
-  getState(filter?: { origin?: string; projectRoot?: string }): DaemonState;
+  getState(filter?: {
+    origin?: string;
+    projectRoot?: string;
+    channel?: string;
+  }): DaemonState;
   listSessions(): CueSession[];
+  listWatchers(): ActiveWatcher[];
   listCues(filter?: CueFilter): StoredCue[];
   getCue(cueId: string): StoredCue | undefined;
   createCue(payload: CuePayload): StoredCue;
@@ -97,6 +117,7 @@ export interface CueStore extends CueBackend {
   clearCues(filter?: {
     origin?: string;
     projectRoot?: string;
+    channel?: string;
     onlyCompleted?: boolean;
   }): number;
   subscribe(listener: (event: ServerEvent) => void): () => void;
@@ -122,9 +143,13 @@ export function normalizeProjectRoot(raw?: string): string | undefined {
 
 export function computeSessionId(
   pageOrigin: string,
-  projectRoot?: string
+  projectRoot?: string,
+  channel?: string
 ): string {
-  const key = projectRoot ? `${pageOrigin}::${projectRoot}` : pageOrigin;
+  const parts = [pageOrigin];
+  if (projectRoot) parts.push(projectRoot);
+  if (channel) parts.push(`ch:${channel}`);
+  const key = parts.join("::");
   return `ses_${createHash("sha256").update(key).digest("hex").slice(0, 12)}`;
 }
 
@@ -150,6 +175,7 @@ function matchesFilter(
     origin?: string;
     projectRoot?: string;
     sessionId?: string;
+    channel?: string;
   }
 ): boolean {
   if (!filter) return true;
@@ -163,6 +189,10 @@ function matchesFilter(
   if (filter.projectRoot) {
     const normalized = normalizeProjectRoot(filter.projectRoot);
     if (normalized && cue.projectRoot !== normalized) return false;
+  }
+  if (filter.channel) {
+    const targetChannel = normalizeChannel(filter.channel);
+    if (targetChannel && cue.channel !== targetChannel) return false;
   }
   if (filter.status && filter.status !== "all") {
     if (filter.status === "open") {
@@ -190,6 +220,29 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
 
   const listeners = new Set<(event: ServerEvent) => void>();
   let cues: StoredCue[] = loadInitialCues(stateFile);
+  const claimedCues = new Map<string, { watcherId: string; claimedAt: number }>();
+  const CLAIM_TTL_MS = 300_000;
+
+  const watchers = createWatcherRegistry((nextWatchers) => {
+    emit({ type: "watchers:updated", watchers: nextWatchers });
+    emit({ type: "state", state: getState() });
+  });
+
+  function isCueClaimed(cueId: string): boolean {
+    const claim = claimedCues.get(cueId);
+    if (!claim) return false;
+    if (Date.now() - claim.claimedAt > CLAIM_TTL_MS) {
+      claimedCues.delete(cueId);
+      return false;
+    }
+    return true;
+  }
+
+  function tryClaimCue(cueId: string, watcherId: string): boolean {
+    if (isCueClaimed(cueId)) return false;
+    claimedCues.set(cueId, { watcherId, claimedAt: Date.now() });
+    return true;
+  }
 
   function loadInitialCues(filePath: string | null): StoredCue[] {
     if (!filePath || !existsSync(filePath)) return [];
@@ -232,6 +285,7 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
           id: cue.sessionId,
           pageOrigin: cue.pageOrigin,
           projectRoot: cue.projectRoot,
+          ...(cue.channel ? { channel: cue.channel } : {}),
           lastPageUrl: cue.pageUrl,
           lastPageTitle: cue.pageTitle,
           pendingCount: cue.status === "pending" ? 1 : 0,
@@ -267,6 +321,7 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
   function getState(filter?: {
     origin?: string;
     projectRoot?: string;
+    channel?: string;
   }): DaemonState {
     const filtered = cues.filter((c) => matchesFilter(c, filter));
     const sessions = buildSessions(filtered);
@@ -280,6 +335,7 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
       version,
       port,
       sessions,
+      watchers: watchers.list(),
       cues: filtered.map((c) => structuredClone(c)),
       pendingCount,
       acknowledgedCount,
@@ -288,6 +344,10 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
 
   function listSessions(): CueSession[] {
     return buildSessions(cues);
+  }
+
+  function listWatchers(): ActiveWatcher[] {
+    return watchers.list();
   }
 
   function listCues(filter?: CueFilter): StoredCue[] {
@@ -319,7 +379,8 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
     const now = Date.now();
     const pageOrigin = extractPageOrigin(payload.pageUrl);
     const projectRoot = normalizeProjectRoot(payload.projectRoot);
-    const sessionId = computeSessionId(pageOrigin, projectRoot);
+    const channel = normalizeChannel(payload.channel);
+    const sessionId = computeSessionId(pageOrigin, projectRoot, channel);
     const cueId = `cue_${randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
     const storedPins: StoredPin[] = payload.pins.map((pin, idx) => ({
@@ -337,6 +398,7 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
       pageUrl: payload.pageUrl || "/",
       pageTitle: payload.pageTitle || "",
       ...(projectRoot ? { projectRoot } : {}),
+      ...(channel ? { channel } : {}),
       status: "pending",
       pins: storedPins,
       createdAt: now,
@@ -379,6 +441,9 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
       if (opts?.reason !== undefined) cue.reason = opts.reason;
     }
     cue.updatedAt = now;
+    if (cue.status === "resolved" || cue.status === "dismissed") {
+      claimedCues.delete(cue.id);
+    }
     persist();
 
     const snapshot = structuredClone(cue);
@@ -409,6 +474,7 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
     const idx = cues.findIndex((c) => c.id === cueId);
     if (idx === -1) return false;
     cues.splice(idx, 1);
+    claimedCues.delete(cueId);
     persist();
     emit({ type: "cue:deleted", cueId });
     emit({ type: "state", state: getState() });
@@ -418,6 +484,7 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
   function clearCues(filter?: {
     origin?: string;
     projectRoot?: string;
+    channel?: string;
     onlyCompleted?: boolean;
   }): number {
     const before = cues.length;
@@ -426,6 +493,7 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
       if (filter?.onlyCompleted) {
         return cue.status !== "resolved" && cue.status !== "dismissed";
       }
+      claimedCues.delete(cue.id);
       return false;
     });
     const removed = before - cues.length;
@@ -438,17 +506,60 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
 
   function watchCues(opts: WatchCuesOptions = {}): Promise<StoredCue[]> {
     const includeExisting = opts.includeExisting !== false;
-    const filter: CueFilter = {
+    const shouldClaim = opts.claim !== false;
+    const channel = normalizeChannel(opts.channel);
+    const watcherProjectRoot = normalizeProjectRoot(
+      opts.watcherProjectRoot ?? opts.projectRoot
+    );
+    const hasPersistentWatcherId = Boolean(opts.watcherId);
+    const watcherId =
+      opts.watcherId || `w_${randomUUID().replace(/-/g, "").slice(0, 10)}`;
+
+    const baseFilter: CueFilter = {
       status: "pending",
       origin: opts.origin,
       projectRoot: opts.projectRoot,
       sessionId: opts.sessionId,
     };
 
+    const registered = Boolean(channel || hasPersistentWatcherId);
+    if (registered) {
+      watchers.register({
+        id: watcherId,
+        channel: channel || "default",
+        origin: opts.origin ? extractPageOrigin(opts.origin) : undefined,
+        projectRoot: watcherProjectRoot,
+        explicitChannel: opts.explicitChannel,
+      });
+    }
+
+    const matchesForWatcher = (cue: StoredCue): boolean => {
+      if (!matchesFilter(cue, baseFilter)) return false;
+      if (shouldClaim && isCueClaimed(cue.id)) return false;
+      return matchesChannelTarget(cue, {
+        channel,
+        watcherLabel: registered ? watchers.getWatcherLabel(watcherId) : undefined,
+        watcherProjectRoot,
+        explicitChannel: opts.explicitChannel,
+        hasOriginFilter: Boolean(opts.origin),
+        distinctActiveTargets: watchers.getDistinctTargetCount(),
+      });
+    };
+
     if (includeExisting) {
-      const existing = listCues(filter);
+      const existing = cues.filter(matchesForWatcher);
       if (existing.length > 0) {
-        return Promise.resolve(existing);
+        const claimed = shouldClaim
+          ? existing.filter((c) => tryClaimCue(c.id, watcherId))
+          : existing;
+        if (claimed.length > 0) {
+          if (registered) {
+            watchers.unregister(watcherId, {
+              graceMs: hasPersistentWatcherId ? 2_000 : 0,
+            });
+          }
+          return Promise.resolve(claimed.map((c) => structuredClone(c)));
+        }
       }
     }
 
@@ -459,29 +570,38 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
 
     return new Promise<StoredCue[]>((resolvePromise) => {
       let settled = false;
-      const finish = (result: StoredCue[]) => {
+      const finish = (result: StoredCue[], reason: "cue" | "timeout" | "abort") => {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
         unsubscribe();
         opts.signal?.removeEventListener("abort", onAbort);
+        if (registered) {
+          watchers.unregister(watcherId, {
+            graceMs:
+              hasPersistentWatcherId && reason !== "abort" ? 2_000 : 0,
+          });
+        }
         resolvePromise(result);
       };
 
-      const onAbort = () => finish([]);
+      const onAbort = () => finish([], "abort");
       if (opts.signal?.aborted) {
+        if (registered) watchers.unregister(watcherId);
         resolvePromise([]);
         return;
       }
       opts.signal?.addEventListener("abort", onAbort, { once: true });
 
       const unsubscribe = subscribe((evt) => {
-        if (evt.type === "cue:created" && matchesFilter(evt.cue, filter)) {
-          finish([structuredClone(evt.cue)]);
+        if (evt.type === "cue:created" && matchesForWatcher(evt.cue)) {
+          if (!shouldClaim || tryClaimCue(evt.cue.id, watcherId)) {
+            finish([structuredClone(evt.cue)], "cue");
+          }
         }
       });
 
-      const timer = setTimeout(() => finish([]), timeoutMs);
+      const timer = setTimeout(() => finish([], "timeout"), timeoutMs);
       timer.unref?.();
     });
   }
@@ -500,6 +620,7 @@ export function createCueStore(options: CueStoreOptions = {}): CueStore {
   return {
     getState,
     listSessions,
+    listWatchers,
     listCues,
     getCue,
     createCue,

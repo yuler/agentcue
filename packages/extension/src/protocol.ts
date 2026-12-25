@@ -140,6 +140,9 @@ export function isValidCuePayload(raw: unknown): raw is CuePayload {
   ) {
     return false;
   }
+  if (obj.channel !== undefined && typeof obj.channel !== "string") {
+    return false;
+  }
   if (!Array.isArray(obj.pins) || obj.pins.length === 0) return false;
   for (const pin of obj.pins) {
     if (!pin || typeof pin !== "object") return false;

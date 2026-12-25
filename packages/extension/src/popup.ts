@@ -132,6 +132,9 @@ async function checkBridgeStatus(bridgeOrigin: string, bridgeToken?: string) {
     if (res?.ok && res.state) {
       statusPill.className = "status-pill online";
       statusText.textContent = "Online";
+      const watcherLabels = Array.from(
+        new Set((res.state.watchers ?? []).map((w) => w.label || w.channel))
+      );
       const lines: Array<[string, string]> = [
         ["Daemon: ", `v${res.state.version} · ${res.state.sessions.length} session(s)`],
         [
@@ -139,6 +142,9 @@ async function checkBridgeStatus(bridgeOrigin: string, bridgeToken?: string) {
           `${res.state.pendingCount} pending · ${res.state.acknowledgedCount} working`,
         ],
       ];
+      if (watcherLabels.length > 0) {
+        lines.push(["Agents: ", watcherLabels.join(", ")]);
+      }
       if (offlineCount > 0) {
         lines.push(["Offline: ", `${offlineCount} queued (ready to sync)`]);
       }

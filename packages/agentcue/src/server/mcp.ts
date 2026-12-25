@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { formatCuePrompt } from "../shared/prompt.ts";
-import type { CueSession, StoredCue } from "../shared/types.ts";
+import type { ActiveWatcher, CueSession, StoredCue } from "../shared/types.ts";
 import { getAgentcueVersion } from "../shared/version.ts";
 import type { CueBackend } from "./store.ts";
 
@@ -9,13 +9,21 @@ function formatCueSummaryLine(cue: StoredCue): string {
   const notes = cue.pins
     .map((p) => `#${p.index}[${p.status}] ${p.note}`)
     .join(" | ");
+  const channel = cue.channel ? ` · channel=${cue.channel}` : "";
   const project = cue.projectRoot ? ` · project=${cue.projectRoot}` : "";
-  return `- ${cue.id} [${cue.status}] ${cue.pageOrigin}${project} (${cue.pins.length} pins): ${notes}`;
+  return `- ${cue.id} [${cue.status}] ${cue.pageOrigin}${channel}${project} (${cue.pins.length} pins): ${notes}`;
 }
 
 function formatSessionLine(s: CueSession): string {
+  const channel = s.channel ? ` · channel=${s.channel}` : "";
   const project = s.projectRoot ? ` · project=${s.projectRoot}` : "";
-  return `- ${s.id}: ${s.pageOrigin}${project} (pending=${s.pendingCount}, acknowledged=${s.acknowledgedCount}, total=${s.totalCues})`;
+  return `- ${s.id}: ${s.pageOrigin}${channel}${project} (pending=${s.pendingCount}, acknowledged=${s.acknowledgedCount}, total=${s.totalCues})`;
+}
+
+function formatWatcherLine(w: ActiveWatcher): string {
+  const origin = w.origin ? ` · origin=${w.origin}` : "";
+  const project = w.projectRoot ? ` · project=${w.projectRoot}` : "";
+  return `- ${w.label} (channel=${w.channel}${origin}${project})`;
 }
 
 export function createAgentcueMcpServer(backend: CueBackend): McpServer {
@@ -57,15 +65,39 @@ export function createAgentcueMcpServer(backend: CueBackend): McpServer {
   );
 
   server.registerTool(
+    "list_watchers",
+    {
+      description:
+        "List currently online agent watchers and their channels registered with the local agentcue daemon.",
+      inputSchema: {},
+    },
+    async () => {
+      const watchers = await backend.listWatchers();
+      const text =
+        watchers.length === 0
+          ? "No active agentcue watchers."
+          : watchers.map(formatWatcherLine).join("\n");
+      return {
+        content: [{ type: "text", text }],
+        structuredContent: { watchers },
+      };
+    }
+  );
+
+  server.registerTool(
     "list_cues",
     {
       description:
-        "List Cues submitted from the browser. Defaults to open (pending + acknowledged) Cues. Filter by status, origin, projectRoot, or sessionId.",
+        "List Cues submitted from the browser. Defaults to open (pending + acknowledged) Cues. Filter by status, channel, origin, projectRoot, or sessionId.",
       inputSchema: {
         status: z
           .enum(["open", "pending", "acknowledged", "resolved", "dismissed", "all"])
           .optional()
           .describe("Filter by Cue status (default: 'open')."),
+        channel: z
+          .string()
+          .optional()
+          .describe("Filter by target channel name (e.g. 'shop-web')."),
         origin: z
           .string()
           .optional()
@@ -80,9 +112,10 @@ export function createAgentcueMcpServer(backend: CueBackend): McpServer {
           .describe("Filter by session ID returned by list_sessions."),
       },
     },
-    async ({ status, origin, projectRoot, sessionId }) => {
+    async ({ status, channel, origin, projectRoot, sessionId }) => {
       const cues = await backend.listCues({
         status: status ?? "open",
+        channel,
         origin,
         projectRoot,
         sessionId,
@@ -96,8 +129,8 @@ export function createAgentcueMcpServer(backend: CueBackend): McpServer {
         text = "No matching Cues found.";
       } else {
         const header =
-          !origin && !projectRoot && !sessionId && activeSessions.length > 1
-            ? `Multiple active projects/origins detected (${activeSessions.length}). Filter by origin, projectRoot, or sessionId if needed:\n${activeSessions.map(formatSessionLine).join("\n")}\n\nCues:\n`
+          !channel && !origin && !projectRoot && !sessionId && activeSessions.length > 1
+            ? `Multiple active projects/origins detected (${activeSessions.length}). Filter by channel, origin, projectRoot, or sessionId if needed:\n${activeSessions.map(formatSessionLine).join("\n")}\n\nCues:\n`
             : "";
         text = header + cues.map(formatCueSummaryLine).join("\n");
       }
@@ -138,6 +171,10 @@ export function createAgentcueMcpServer(backend: CueBackend): McpServer {
       description:
         "Wait (long-poll) for new pending Cues submitted from the browser. Returns immediately if matching pending Cues already exist (unless includeExisting is false).",
       inputSchema: {
+        channel: z
+          .string()
+          .optional()
+          .describe("Optional target channel name to isolate this watcher."),
         origin: z.string().optional().describe("Optional page origin filter."),
         projectRoot: z
           .string()
@@ -157,11 +194,13 @@ export function createAgentcueMcpServer(backend: CueBackend): McpServer {
           .describe("Return already-pending Cues immediately (default: true)."),
       },
     },
-    async ({ origin, projectRoot, sessionId, timeoutMs, includeExisting }) => {
+    async ({ channel, origin, projectRoot, sessionId, timeoutMs, includeExisting }) => {
       const cues = await backend.watchCues({
+        channel,
         origin,
         projectRoot,
         sessionId,
+        explicitChannel: Boolean(channel),
         timeoutMs,
         includeExisting,
       });

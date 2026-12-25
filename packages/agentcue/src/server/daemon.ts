@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -9,6 +10,7 @@ import {
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
+  ActiveWatcher,
   CueSession,
   DaemonHealth,
   DaemonState,
@@ -232,10 +234,15 @@ export async function stopDaemon(options?: {
 export interface DaemonClient extends CueBackend {
   origin: string;
   health(): Promise<DaemonHealth | null>;
-  getState(filter?: { origin?: string; projectRoot?: string }): Promise<DaemonState>;
+  getState(filter?: {
+    origin?: string;
+    projectRoot?: string;
+    channel?: string;
+  }): Promise<DaemonState>;
   clearCues(opts?: {
     origin?: string;
     projectRoot?: string;
+    channel?: string;
     onlyCompleted?: boolean;
   }): Promise<number>;
 }
@@ -276,6 +283,7 @@ export function createDaemonClient(
       const params = new URLSearchParams();
       if (filter?.origin) params.set("origin", filter.origin);
       if (filter?.projectRoot) params.set("projectRoot", filter.projectRoot);
+      if (filter?.channel) params.set("channel", filter.channel);
       const qs = params.toString();
       return requestJson<DaemonState>(`/api/state${qs ? `?${qs}` : ""}`);
     },
@@ -283,12 +291,17 @@ export function createDaemonClient(
       const data = await requestJson<{ sessions: CueSession[] }>("/api/sessions");
       return data.sessions;
     },
+    listWatchers: async (): Promise<ActiveWatcher[]> => {
+      const data = await requestJson<{ watchers: ActiveWatcher[] }>("/api/watchers");
+      return data.watchers ?? [];
+    },
     listCues: async (filter?: CueFilter): Promise<StoredCue[]> => {
       const params = new URLSearchParams();
       if (filter?.status) params.set("status", filter.status);
       if (filter?.origin) params.set("origin", filter.origin);
       if (filter?.projectRoot) params.set("projectRoot", filter.projectRoot);
       if (filter?.sessionId) params.set("sessionId", filter.sessionId);
+      if (filter?.channel) params.set("channel", filter.channel);
       const qs = params.toString();
       const data = await requestJson<{ cues: StoredCue[] }>(
         `/api/cues${qs ? `?${qs}` : ""}`
@@ -313,6 +326,17 @@ export function createDaemonClient(
       if (opts?.origin) params.set("origin", opts.origin);
       if (opts?.projectRoot) params.set("projectRoot", opts.projectRoot);
       if (opts?.sessionId) params.set("sessionId", opts.sessionId);
+      if (opts?.channel) params.set("channel", opts.channel);
+      if (opts?.watcherId) params.set("watcherId", opts.watcherId);
+      if (opts?.watcherProjectRoot) {
+        params.set("watcherProjectRoot", opts.watcherProjectRoot);
+      }
+      if (opts?.explicitChannel !== undefined) {
+        params.set("explicitChannel", String(opts.explicitChannel));
+      }
+      if (opts?.claim === false) {
+        params.set("claim", "false");
+      }
       if (opts?.timeoutMs !== undefined) {
         params.set("timeout", String(opts.timeoutMs));
       }
@@ -396,9 +420,15 @@ export async function watchUntilCues(
   client: Pick<CueBackend, "watchCues">,
   opts: WatchUntilCuesOptions = {}
 ): Promise<StoredCue[]> {
+  const watcherId =
+    opts.watcherId ??
+    (opts.channel
+      ? `w_${randomUUID().replace(/-/g, "").slice(0, 10)}`
+      : undefined);
+
   const timeoutMs = opts.timeoutMs ?? 30_000;
   if (timeoutMs > 0) {
-    return client.watchCues(opts);
+    return client.watchCues({ ...opts, watcherId });
   }
 
   const chunkTimeoutMs = opts.chunkTimeoutMs ?? 25_000;
@@ -410,6 +440,11 @@ export async function watchUntilCues(
         origin: opts.origin,
         projectRoot: opts.projectRoot,
         sessionId: opts.sessionId,
+        channel: opts.channel,
+        watcherId,
+        watcherProjectRoot: opts.watcherProjectRoot,
+        explicitChannel: opts.explicitChannel,
+        claim: opts.claim,
         includeExisting: opts.includeExisting,
         timeoutMs: chunkTimeoutMs,
         signal: opts.signal,

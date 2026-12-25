@@ -1,3 +1,4 @@
+import { CHANNEL_PICKER_CSS } from "./channel-picker.ts";
 import { OVERLAY_CSS } from "./styles.ts";
 import { extractPinContext, type FrameworkHints } from "./extract.ts";
 import type {
@@ -91,12 +92,14 @@ export function createPinFromPoint(
 
 export function buildCuePayload(
   readyPins: ActivePin[],
-  projectRoot?: string
+  projectRoot?: string,
+  channel?: string
 ): CuePayload {
   return {
     pageUrl: window.location.href,
     pageTitle: document.title,
     ...(projectRoot ? { projectRoot } : {}),
+    ...(channel ? { channel } : {}),
     pins: readyPins.map((p, idx) => ({
       index: idx + 1,
       note: p.note.trim(),
@@ -374,7 +377,7 @@ export function createOverlayDom(
   const shadow = host.attachShadow({ mode: shadowMode });
 
   shadow.innerHTML = `
-    <style>${OVERLAY_CSS}</style>
+    <style>${OVERLAY_CSS}\n${CHANNEL_PICKER_CSS}</style>
     <div class="hover-box" id="hoverBox"></div>
     <div class="hover-tag" id="hoverTag"></div>
     <div class="pins-layer" id="pinsLayer"></div>
@@ -417,6 +420,14 @@ export function createOverlayDom(
             <button class="tool-btn" id="clearBtn" data-tip="Clear Pins · X" disabled>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
             </button>
+            <div class="channel-wrap" id="channelWrap" hidden>
+              <button class="channel-pill" id="channelPill" type="button" data-tip="Target Agent channel">
+                <span class="channel-dot" id="channelDot"></span>
+                <span class="channel-label" id="channelLabel"></span>
+                <span class="channel-caret">▾</span>
+              </button>
+              <div class="channel-menu" id="channelMenu" role="menu"></div>
+            </div>
             <button class="tool-btn send-btn" id="sendBtn" data-tip="Send Cue · S / ${modEnterLabel}" disabled>
               <span class="send-icon-wrap">
                 <svg class="icon-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
@@ -473,6 +484,11 @@ export function createOverlayDom(
     clearBtn: $<HTMLButtonElement>("clearBtn"),
     sendBtn: $<HTMLButtonElement>("sendBtn"),
     sendCount: $<HTMLSpanElement>("sendCount"),
+    channelWrap: $<HTMLDivElement>("channelWrap"),
+    channelPill: $<HTMLButtonElement>("channelPill"),
+    channelDot: $<HTMLSpanElement>("channelDot"),
+    channelLabel: $<HTMLSpanElement>("channelLabel"),
+    channelMenu: $<HTMLDivElement>("channelMenu"),
     collapseBtn: $<HTMLButtonElement>("collapseBtn"),
   };
 }
