@@ -89,15 +89,15 @@ Attach `<script src="http://127.0.0.1:4318/client.js"></script>` or use the Book
 
 ## MCP Tools & CLI Commands
 
-| MCP Tool        | CLI Equivalent                       | Purpose                                                      |
-| --------------- | ------------------------------------ | ------------------------------------------------------------ |
-| `list_sessions` | `agentcue status`                    | List active browser origins / project roots                  |
-| `list_cues`     | `agentcue list [--status open\|all]` | List Cues filtered by status, origin, or projectRoot         |
-| `get_cue`       | `agentcue get <cueId>`               | Read full structured DOM & source context for a Cue          |
-| `watch_cues`    | `agentcue watch [--timeout 30000]`   | Block (long-poll) until a new pending Cue arrives            |
-| `ack_cue`       | `agentcue ack <cueId>`               | Mark a Cue or specific `pinIds` as `acknowledged`            |
-| `resolve_cue`   | `agentcue resolve <cueId>`           | Mark a Cue or `pinIds` as `resolved` with optional summary   |
-| `dismiss_cue`   | `agentcue dismiss <cueId>`           | Mark a Cue or `pinIds` as `dismissed` with optional reason   |
+| MCP Tool        | CLI Equivalent                        | Purpose                                                               |
+| --------------- | ------------------------------------- | --------------------------------------------------------------------- |
+| `list_sessions` | `agentcue status`                     | List active browser origins / project roots                           |
+| `list_cues`     | `agentcue list [--status open\|all]`  | List Cues filtered by status, origin, or projectRoot                  |
+| `get_cue`       | `agentcue get <cueId>`                | Read full structured DOM & source context for a Cue                   |
+| `watch_cues`    | `agentcue watch [--timeout 30000\|0]` | Block (long-poll) until a new pending Cue arrives (`0` = indefinite)  |
+| `ack_cue`       | `agentcue ack <cueId>`                | Mark a Cue or specific `pinIds` as `acknowledged`                     |
+| `resolve_cue`   | `agentcue resolve <cueId>`            | Mark a Cue or `pinIds` as `resolved` with optional summary            |
+| `dismiss_cue`   | `agentcue dismiss <cueId>`            | Mark a Cue or `pinIds` as `dismissed` with optional reason            |
 
 ## Browser Shortcuts
 

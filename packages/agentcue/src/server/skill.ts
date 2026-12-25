@@ -17,6 +17,15 @@ If the \`agentcue\` MCP server is configured:
 4. Edit the workspace source files cleanly.
 5. Call \`resolve_cue\` with a short \`summary\` (or \`dismiss_cue\` with a \`reason\`). You can pass \`pinIds\` to update individual Pins or omit \`pinIds\` to update the whole Cue.
 
+## Auto-Listen Mode (Background Watch Loop)
+
+When the user asks you to listen for browser Cues automatically (e.g. "start listening for browser cues", "watch agentcue"):
+
+1. Start a background shell task running \`npx agentcue watch --timeout 0\` (this auto-starts the local daemon if needed and waits silently with zero polling overhead until a Cue arrives, without blocking the foreground conversation).
+2. When the background task completes with one or more Cues, immediately process them: \`ack\` the Cue, apply the requested workspace edits, and \`resolve\` (with a short summary) or \`dismiss\` (with a reason).
+3. After finishing the Cue(s), start the next background \`npx agentcue watch --timeout 0\` task so listening continues seamlessly.
+4. When the user asks to stop listening, terminate the background watch task.
+
 ## Fallback: CLI Commands
 
 If MCP is not enabled, use the \`agentcue\` CLI against the shared local daemon (\`http://127.0.0.1:4318\`):
@@ -25,8 +34,9 @@ If MCP is not enabled, use the \`agentcue\` CLI against the shared local daemon 
 # List open Cues
 npx agentcue list
 
-# Wait (long-poll) for new Cues from the browser
+# Wait (long-poll) for new Cues from the browser (use --timeout 0 to wait indefinitely)
 npx agentcue watch --timeout 60000
+npx agentcue watch --timeout 0
 
 # Inspect full prompt & DOM context for a Cue
 npx agentcue get <cueId>
