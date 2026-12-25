@@ -225,6 +225,12 @@ export function validateCuePayload(raw: unknown): CuePayload {
   ) {
     throw new Error('Cue "projectRoot" must be a string');
   }
+  if (obj.channel !== undefined && typeof obj.channel !== "string") {
+    throw new Error('Cue "channel" must be a string');
+  }
+  if (typeof obj.channel === "string" && obj.channel.trim().length > 120) {
+    throw new Error('Cue "channel" must be at most 120 characters');
+  }
   for (const pin of obj.pins) {
     if (!isPlainRecord(pin)) throw new Error("Invalid Pin entry");
     const p = pin;
@@ -278,6 +284,9 @@ export function validateCuePayload(raw: unknown): CuePayload {
     pageTitle: typeof obj.pageTitle === "string" ? obj.pageTitle : "",
     ...(typeof obj.projectRoot === "string" && obj.projectRoot.trim()
       ? { projectRoot: obj.projectRoot.trim() }
+      : {}),
+    ...(typeof obj.channel === "string" && obj.channel.trim()
+      ? { channel: obj.channel.trim() }
       : {}),
     pins: obj.pins as CuePayload["pins"],
   };

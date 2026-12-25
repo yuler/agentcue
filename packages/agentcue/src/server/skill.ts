@@ -25,9 +25,9 @@ If the \`agentcue\` MCP server is configured:
 
 When the user asks you to listen for browser Cues automatically (e.g. "start listening for browser cues", "watch agentcue"):
 
-1. Start a background shell task running \`npx agentcue watch --timeout 0\` (this auto-starts the local daemon if needed and waits silently with zero polling overhead until a Cue arrives, without blocking the foreground conversation).
+1. Start a background shell task running \`npx agentcue watch --timeout 0\` (this auto-starts the local daemon if needed, registers this workspace's directory name as its default channel so parallel projects stay isolated, and waits silently with zero polling overhead until a matching Cue arrives). Pass \`--channel <name>\` (or \`--origin http://localhost:xxxx\`) if the user specifies a custom channel or dev server URL.
 2. When the background task completes with one or more Cues, immediately process them: \`ack\` the Cue, apply the requested workspace edits, and \`resolve\` (with a short summary) or \`dismiss\` (with a reason).
-3. After finishing the Cue(s), start the next background \`npx agentcue watch --timeout 0\` task so listening continues seamlessly.
+3. After finishing the Cue(s), start the next background \`npx agentcue watch --timeout 0\` task (preserving any \`--channel\` / \`--origin\` flag) so listening continues seamlessly.
 4. When the user asks to stop listening, terminate the background watch task.
 
 ## Fallback: CLI Commands
@@ -35,12 +35,14 @@ When the user asks you to listen for browser Cues automatically (e.g. "start lis
 If MCP is not enabled, use the \`agentcue\` CLI against the shared local daemon (\`http://127.0.0.1:4318\`):
 
 \`\`\`bash
-# List open Cues
+# List open Cues (optionally filtered by channel)
 npx agentcue list
+npx agentcue list --channel shop-web
 
 # Wait (long-poll) for new Cues from the browser (use --timeout 0 to wait indefinitely)
 npx agentcue watch --timeout 60000
 npx agentcue watch --timeout 0
+npx agentcue watch --timeout 0 --channel shop-web --origin http://localhost:3000
 
 # Inspect full prompt & DOM context for a Cue
 npx agentcue get <cueId>

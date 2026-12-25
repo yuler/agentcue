@@ -30,6 +30,7 @@ export interface CuePayload {
   pageUrl: string;
   pageTitle: string;
   projectRoot?: string;
+  channel?: string;
   pins: PinPayload[];
 }
 
@@ -48,6 +49,7 @@ export interface StoredCue {
   pageUrl: string;
   pageTitle: string;
   projectRoot?: string;
+  channel?: string;
   status: CueStatus;
   pins: StoredPin[];
   summary?: string;
@@ -60,6 +62,7 @@ export interface CueSession {
   id: string;
   pageOrigin: string;
   projectRoot?: string;
+  channel?: string;
   lastPageUrl: string;
   lastPageTitle: string;
   pendingCount: number;
@@ -68,10 +71,20 @@ export interface CueSession {
   updatedAt: number;
 }
 
+export interface ActiveWatcher {
+  id: string;
+  channel: string;
+  label: string;
+  origin?: string;
+  projectRoot?: string;
+  connectedAt: number;
+}
+
 export interface DaemonState {
   version: string;
   port: number;
   sessions: CueSession[];
+  watchers: ActiveWatcher[];
   cues: StoredCue[];
   pendingCount: number;
   acknowledgedCount: number;
@@ -90,4 +103,5 @@ export type ServerEvent =
   | { type: "cue:created"; cue: StoredCue }
   | { type: "cue:updated"; cue: StoredCue }
   | { type: "cue:deleted"; cueId: string }
-  | { type: "session:updated"; session: CueSession };
+  | { type: "session:updated"; session: CueSession }
+  | { type: "watchers:updated"; watchers: ActiveWatcher[] };

@@ -14,6 +14,7 @@ import {
   syncSubmittedPinBadges,
   type ActivePin,
 } from "./dom.ts";
+import { createChannelPicker } from "./channel-picker.ts";
 import { createOverlayFeedback } from "./feedback.ts";
 import { handleOverlayKeydown } from "./shortcuts.ts";
 import {
@@ -69,6 +70,11 @@ export function mountOverlay(
     clearBtn,
     sendBtn,
     sendCount,
+    channelWrap,
+    channelPill,
+    channelDot,
+    channelLabel,
+    channelMenu,
     collapseBtn,
   } = createOverlayDom(
     modEnterLabel,
@@ -99,6 +105,17 @@ export function mountOverlay(
     onRenderControls: () => renderControls(),
   });
 
+  const channelPicker = createChannelPicker({
+    elements: {
+      wrap: channelWrap,
+      pillBtn: channelPill,
+      dotEl: channelDot,
+      labelEl: channelLabel,
+      menuEl: channelMenu,
+    },
+    pageOrigin: window.location.origin,
+  });
+
   function renderStatus() {
     const { dotClass, label, statusTip, compactText } = computeStatusView(
       connected,
@@ -112,6 +129,7 @@ export function mountOverlay(
     launcherText.textContent = compactText;
     syncBtn.hidden = !(connected && offlineQueueCount > 0 && transport.syncOfflineCues);
     syncBtn.textContent = `Sync ${offlineQueueCount}`;
+    channelPicker.update(connected, serverState?.watchers ?? []);
     if (hideLauncherWhenIdle) renderControls();
   }
 
@@ -250,6 +268,7 @@ export function mountOverlay(
       renderControls();
     } else {
       if (activePinId) closePopover(true);
+      channelPicker.closeMenu();
       pickMode = false;
       active = false;
       updateHoverBox(null);
@@ -304,7 +323,23 @@ export function mountOverlay(
     const ready = gatherReadyPins();
     if (ready.length === 0) return;
 
-    const payload = buildCuePayload(ready, projectRoot);
+    let targetChannel: string | undefined;
+    let targetProjectRoot = projectRoot;
+    if (connected) {
+      const resolved = channelPicker.resolveForSend((ev) => {
+        void dispatchCue(ev ?? triggerEvent);
+      });
+      if (!resolved.ready) {
+        feedback.setSendFeedback("error", "Select target Agent first", 1800);
+        return;
+      }
+      targetChannel = resolved.channel;
+      if (!targetProjectRoot && resolved.projectRoot) {
+        targetProjectRoot = resolved.projectRoot;
+      }
+    }
+
+    const payload = buildCuePayload(ready, targetProjectRoot, targetChannel);
 
     if (!connected) {
       if (transport.queueOfflineCue) {
@@ -544,6 +579,11 @@ export function mountOverlay(
         } else if (event.type === "cue:deleted") {
           submittedCues = submittedCues.filter((c) => c.id !== event.cueId);
           renderPins();
+        } else if (event.type === "watchers:updated") {
+          if (serverState) {
+            serverState = { ...serverState, watchers: event.watchers };
+          }
+          channelPicker.update(connected, event.watchers);
         }
       },
       onError: () => {
@@ -584,6 +624,7 @@ export function mountOverlay(
     },
     destroy: () => {
       feedback.dispose();
+      channelPicker.dispose();
       unsubscribeEvents();
       unsubscribeOffline?.();
       for (const cleanup of windowCleanups) cleanup();
