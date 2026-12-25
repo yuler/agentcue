@@ -377,33 +377,7 @@ export const OVERLAY_CSS = `
   background: rgba(255, 255, 255, 0.12);
   border-color: rgba(255, 255, 255, 0.18);
 }
-.tool-btn.agent-btn.menu-open {
-  background: rgba(59, 130, 246, 0.18);
-  border-color: rgba(96, 165, 250, 0.45);
-  color: #93c5fd;
-}
 .agent-name { max-width: 82px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kbd {
-  font-size: 9.5px; opacity: 0.6;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-.tool-btn.cont-btn .icon-reset,
-.tool-btn.cont-btn .icon-check {
-  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 150ms ease;
-}
-.tool-btn.cont-btn .icon-check {
-  position: absolute; opacity: 0; transform: scale(0.35) rotate(-20deg);
-}
-.tool-btn.cont-btn.reset-done {
-  color: #34d399;
-  background: rgba(16, 185, 129, 0.16);
-}
-.tool-btn.cont-btn.reset-done .icon-reset {
-  opacity: 0; transform: scale(0.35) rotate(-45deg);
-}
-.tool-btn.cont-btn.reset-done .icon-check {
-  opacity: 1; transform: scale(1) rotate(0deg);
-}
 .tool-btn.send-btn {
   width: auto; min-width: 32px; padding: 0 8px;
   background: rgba(16, 185, 129, 0.18);
@@ -483,4 +457,36 @@ export const OVERLAY_CSS = `
   transition: opacity 120ms ease 80ms, transform 120ms ease 80ms, visibility 0s linear 80ms;
 }
 .sep { width: 1px; height: 16px; background: rgba(255, 255, 255, 0.12); margin: 0 3px; flex-shrink: 0; }
+.tool-btn.status-pill {
+  width: auto; padding: 0 9px; gap: 6px; font-size: 11px; font-weight: 500;
+  color: #d4d4d8;
+}
+.tool-btn.sync-btn {
+  width: auto; padding: 0 9px; gap: 5px; font-size: 11px; font-weight: 600;
+  background: rgba(245, 158, 11, 0.2); color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+.tool-btn.sync-btn:hover { background: rgba(245, 158, 11, 0.3); }
+.tool-btn.sync-btn[hidden] { display: none; }
+.pin-badge.submitted {
+  pointer-events: auto;
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  font-size: 10px;
+}
+.pin-badge.submitted-pending {
+  background: #f59e0b; color: #1c1917;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.25), 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+.pin-badge.submitted-acknowledged {
+  background: #0ea5e9; color: #f0f9ff;
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.28), 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+.pin-badge.submitted-resolved {
+  background: #10b981; color: #052e16;
+  opacity: 0.72;
+}
+.pin-badge.submitted-dismissed {
+  background: #ef4444; color: #fff;
+  opacity: 0.85;
+}
 `;

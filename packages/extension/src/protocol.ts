@@ -4,17 +4,16 @@ import {
   sanitizeComponentStack,
   sanitizeSourceHint,
 } from "../../agentcue/src/shared/prompt.ts";
-import {
-  SUPPORTED_AGENTS,
-  type AgentId,
-  type CuePayload,
-  type DispatcherState,
-  type ServerEvent,
+import type {
+  CuePayload,
+  DaemonState,
+  ServerEvent,
+  StoredCue,
 } from "../../agentcue/src/shared/types.ts";
 
 export const DEFAULT_BRIDGE_ORIGIN = "http://localhost:4318";
 export const STORAGE_SETTINGS_KEY = "agentcue:extension-settings";
-export const STORAGE_SELECTED_AGENT_KEY = "agentcue:extension-selected-agent";
+export const STORAGE_OFFLINE_QUEUE_KEY = "agentcue:offline-cue-queue";
 export const SSE_PORT_NAME = "agentcue-sse";
 
 /** Read-only DOM events for extracting optional MAIN-world framework hints (never carries commands). */
@@ -26,6 +25,7 @@ export interface ExtensionSettings {
   bridgeToken: string;
   enabled: boolean;
   showFloatingBar: boolean;
+  autoSyncOffline: boolean;
 }
 
 export const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = {
@@ -33,7 +33,14 @@ export const DEFAULT_EXTENSION_SETTINGS: ExtensionSettings = {
   bridgeToken: "",
   enabled: true,
   showFloatingBar: true,
+  autoSyncOffline: false,
 };
+
+export interface OfflineQueuedCue {
+  id: string;
+  payload: CuePayload;
+  queuedAt: number;
+}
 
 export type SsePortMessage =
   | { type: "sse:open"; bridgeOrigin: string }
@@ -57,12 +64,16 @@ export type RuntimeRequestMessage =
       type: "ext:update-settings";
       enabled?: boolean;
       showFloatingBar?: boolean;
+      autoSyncOffline?: boolean;
       tabId?: number;
       tabUrl?: string;
     }
   | { type: "ext:active-changed"; active: boolean }
   | { type: "ext:embedded-detected"; embeddedSource: EmbeddedSdkSource }
   | { type: "ext:send-cue"; payload: CuePayload }
+  | { type: "ext:queue-offline-cue"; payload: CuePayload }
+  | { type: "ext:get-offline-queue" }
+  | { type: "ext:sync-offline-cues" }
   | { type: "ext:check-bridge"; bridgeOrigin?: string; bridgeToken?: string };
 
 export type EmbeddedSdkSource = "vite" | "script" | "sdk";
@@ -74,6 +85,7 @@ export interface TabStateResult {
   embeddedSource?: EmbeddedSdkSource;
   enabled: boolean;
   showFloatingBar: boolean;
+  autoSyncOffline: boolean;
 }
 
 export interface TabToggleResult {
@@ -88,7 +100,7 @@ export interface TabToggleResult {
 export interface BridgeHealthResult {
   ok: boolean;
   bridgeOrigin: string;
-  state?: DispatcherState;
+  state?: DaemonState;
   error?: string;
 }
 
@@ -119,14 +131,13 @@ export function sanitizeFrameworkHints(raw: unknown): FrameworkHints {
 export function isValidCuePayload(raw: unknown): raw is CuePayload {
   if (!raw || typeof raw !== "object") return false;
   const obj = raw as Record<string, unknown>;
-  if (
-    typeof obj.agent !== "string" ||
-    !SUPPORTED_AGENTS.includes(obj.agent as AgentId)
-  ) {
+  if (typeof obj.pageUrl !== "string" || typeof obj.pageTitle !== "string") {
     return false;
   }
-  if (typeof obj.continueSession !== "boolean") return false;
-  if (typeof obj.pageUrl !== "string" || typeof obj.pageTitle !== "string") {
+  if (
+    obj.projectRoot !== undefined &&
+    typeof obj.projectRoot !== "string"
+  ) {
     return false;
   }
   if (!Array.isArray(obj.pins) || obj.pins.length === 0) return false;
@@ -192,6 +203,10 @@ export function normalizeSettings(raw: unknown): ExtensionSettings {
       typeof obj.showFloatingBar === "boolean"
         ? obj.showFloatingBar
         : DEFAULT_EXTENSION_SETTINGS.showFloatingBar,
+    autoSyncOffline:
+      typeof obj.autoSyncOffline === "boolean"
+        ? obj.autoSyncOffline
+        : DEFAULT_EXTENSION_SETTINGS.autoSyncOffline,
   };
 }
 
@@ -215,7 +230,11 @@ export function isInjectableTabUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false;
   try {
     const u = new URL(rawUrl);
-    return u.protocol === "http:" || u.protocol === "https:" || u.protocol === "file:";
+    return (
+      u.protocol === "http:" ||
+      u.protocol === "https:" ||
+      u.protocol === "file:"
+    );
   } catch {
     return false;
   }
@@ -228,7 +247,7 @@ export async function sendCueToBridge(
 ): Promise<CueDispatchResult> {
   const origin = normalizeBridgeOrigin(bridgeOrigin);
   try {
-    const res = await fetch(`${origin}/api/cue`, {
+    const res = await fetch(`${origin}/api/cues`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -238,15 +257,15 @@ export async function sendCueToBridge(
     });
     const data = (await res.json().catch(() => ({}))) as {
       cueId?: string;
+      cue?: StoredCue;
       error?: string;
-      queuePosition?: number;
     };
     return {
       ok: res.ok && Boolean(data.cueId),
       status: res.status,
       cueId: data.cueId,
+      cue: data.cue,
       error: data.error,
-      queuePosition: data.queuePosition,
     };
   } catch (err) {
     return {
@@ -278,7 +297,7 @@ export async function fetchBridgeState(
         error: `HTTP ${res.status}`,
       };
     }
-    const state = (await res.json()) as DispatcherState;
+    const state = (await res.json()) as DaemonState;
     return { ok: true, bridgeOrigin: origin, state };
   } catch (err) {
     return {

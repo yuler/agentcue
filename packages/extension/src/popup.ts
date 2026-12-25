@@ -21,6 +21,8 @@ const extStateText = document.getElementById("ext-state-text") as HTMLSpanElemen
 const toggleEnabledSwitch = document.getElementById("toggle-enabled-switch") as HTMLInputElement;
 const floatingBarRow = document.getElementById("floating-bar-row") as HTMLLabelElement;
 const toggleFloatingSwitch = document.getElementById("toggle-floating-switch") as HTMLInputElement;
+const autoSyncRow = document.getElementById("auto-sync-row") as HTMLLabelElement;
+const toggleAutoSyncSwitch = document.getElementById("toggle-autosync-switch") as HTMLInputElement;
 const conflictTip = document.getElementById("conflict-tip") as HTMLDivElement;
 const originInput = document.getElementById("bridge-origin") as HTMLInputElement;
 const tokenInput = document.getElementById("bridge-token") as HTMLInputElement;
@@ -49,6 +51,7 @@ let currentTabId: number | null = null;
 let currentTabUrl: string | undefined;
 let currentEnabled = true;
 let currentShowFloatingBar = true;
+let currentAutoSyncOffline = false;
 let isConflictLocked = false;
 
 function formatEmbeddedSource(source?: EmbeddedSdkSource): string {
@@ -71,6 +74,7 @@ function renderBridgeDetails(lines: Array<[label: string, value: string]>) {
 function renderTabState(state: TabStateResult) {
   currentEnabled = state.enabled;
   currentShowFloatingBar = state.showFloatingBar;
+  currentAutoSyncOffline = state.autoSyncOffline;
   isConflictLocked = state.embedded;
 
   const effectiveEnabled = state.enabled && !state.embedded;
@@ -96,6 +100,8 @@ function renderTabState(state: TabStateResult) {
 
   floatingBarRow.hidden = !effectiveEnabled;
   toggleFloatingSwitch.checked = state.showFloatingBar;
+  autoSyncRow.hidden = !effectiveEnabled;
+  toggleAutoSyncSwitch.checked = state.autoSyncOffline;
 
   if (state.embedded) {
     conflictTip.textContent = `Detected ${formatEmbeddedSource(state.embeddedSource)} on this page — auto-disabled.`;
@@ -110,36 +116,52 @@ async function checkBridgeStatus(bridgeOrigin: string, bridgeToken?: string) {
   statusText.textContent = "Checking…";
 
   try {
-    const res = await chrome.runtime.sendMessage<BridgeHealthResult>({
-      type: "ext:check-bridge",
-      bridgeOrigin,
-      bridgeToken,
-    });
+    const [res, queueRes] = await Promise.all([
+      chrome.runtime.sendMessage<BridgeHealthResult>({
+        type: "ext:check-bridge",
+        bridgeOrigin,
+        bridgeToken,
+      }),
+      chrome.runtime
+        .sendMessage<{ count: number }>({ type: "ext:get-offline-queue" })
+        .catch(() => ({ count: 0 })),
+    ]);
+
+    const offlineCount = queueRes?.count ?? 0;
 
     if (res?.ok && res.state) {
       statusPill.className = "status-pill online";
       statusText.textContent = "Online";
-      const agents =
-        res.state.agents.length > 0 ? res.state.agents.join(", ") : "none";
-      renderBridgeDetails([
-        ["Workspace: ", res.state.cwd],
-        ["Agents: ", agents],
-      ]);
+      const lines: Array<[string, string]> = [
+        ["Daemon: ", `v${res.state.version} · ${res.state.sessions.length} session(s)`],
+        [
+          "Queue: ",
+          `${res.state.pendingCount} pending · ${res.state.acknowledgedCount} working`,
+        ],
+      ];
+      if (offlineCount > 0) {
+        lines.push(["Offline: ", `${offlineCount} queued (ready to sync)`]);
+      }
+      renderBridgeDetails(lines);
     } else {
       statusPill.className = "status-pill offline";
-      statusText.textContent = "Offline";
+      statusText.textContent = "Solo";
       detailsEl.textContent = "";
       detailsEl.appendChild(document.createTextNode("Run "));
       const cmdStrong = document.createElement("strong");
       cmdStrong.textContent = "npx agentcue";
       detailsEl.appendChild(cmdStrong);
       detailsEl.appendChild(
-        document.createTextNode(" in your workspace (Copy still works offline).")
+        document.createTextNode(
+          offlineCount > 0
+            ? ` to sync ${offlineCount} queued Cue(s).`
+            : " or connect via MCP. Offline solo queue & Copy work anytime."
+        )
       );
     }
   } catch {
     statusPill.className = "status-pill offline";
-    statusText.textContent = "Offline";
+    statusText.textContent = "Solo";
   }
 }
 
@@ -154,6 +176,7 @@ async function loadTabState() {
         embedded: false,
         enabled: currentEnabled,
         showFloatingBar: currentShowFloatingBar,
+        autoSyncOffline: currentAutoSyncOffline,
       });
       return;
     }
@@ -171,6 +194,7 @@ async function loadTabState() {
         embedded: false,
         enabled: currentEnabled,
         showFloatingBar: currentShowFloatingBar,
+        autoSyncOffline: currentAutoSyncOffline,
       }
     );
   } catch {
@@ -180,6 +204,7 @@ async function loadTabState() {
       embedded: false,
       enabled: currentEnabled,
       showFloatingBar: currentShowFloatingBar,
+      autoSyncOffline: currentAutoSyncOffline,
     });
   }
 }
@@ -190,6 +215,7 @@ async function loadCurrentSettings() {
     const settings = normalizeSettings(stored[STORAGE_SETTINGS_KEY]);
     currentEnabled = settings.enabled;
     currentShowFloatingBar = settings.showFloatingBar;
+    currentAutoSyncOffline = settings.autoSyncOffline;
     originInput.value = settings.bridgeOrigin;
     tokenInput.value = settings.bridgeToken;
     await checkBridgeStatus(settings.bridgeOrigin, settings.bridgeToken);
@@ -210,6 +236,7 @@ async function persistOrigin() {
       bridgeToken,
       enabled: currentEnabled,
       showFloatingBar: currentShowFloatingBar,
+      autoSyncOffline: currentAutoSyncOffline,
     },
   });
   const prevLabel = saveBtn.textContent;
@@ -230,11 +257,8 @@ toggleBtn.addEventListener("click", () => {
       tabId: currentTabId,
       tabUrl: currentTabUrl,
     });
-    if (res?.ok) {
-      window.close();
-    } else {
-      await loadTabState();
-    }
+    if (res?.ok) window.close();
+    else await loadTabState();
   })();
 });
 
@@ -253,15 +277,10 @@ toggleEnabledSwitch.addEventListener("change", () => {
         tabId: currentTabId ?? undefined,
         tabUrl: currentTabUrl,
       });
-      if (state) {
-        renderTabState(state);
-      } else {
-        await loadTabState();
-      }
+      if (state) renderTabState(state);
+      else await loadTabState();
     } finally {
-      if (!isConflictLocked) {
-        toggleEnabledSwitch.disabled = false;
-      }
+      if (!isConflictLocked) toggleEnabledSwitch.disabled = false;
     }
   })();
 });
@@ -277,13 +296,29 @@ toggleFloatingSwitch.addEventListener("change", () => {
         tabId: currentTabId ?? undefined,
         tabUrl: currentTabUrl,
       });
-      if (state) {
-        renderTabState(state);
-      } else {
-        await loadTabState();
-      }
+      if (state) renderTabState(state);
+      else await loadTabState();
     } finally {
       toggleFloatingSwitch.disabled = false;
+    }
+  })();
+});
+
+toggleAutoSyncSwitch.addEventListener("change", () => {
+  const nextAuto = toggleAutoSyncSwitch.checked;
+  toggleAutoSyncSwitch.disabled = true;
+  void (async () => {
+    try {
+      const state = await chrome.runtime.sendMessage<TabStateResult>({
+        type: "ext:update-settings",
+        autoSyncOffline: nextAuto,
+        tabId: currentTabId ?? undefined,
+        tabUrl: currentTabUrl,
+      });
+      if (state) renderTabState(state);
+      else await loadTabState();
+    } finally {
+      toggleAutoSyncSwitch.disabled = false;
     }
   })();
 });

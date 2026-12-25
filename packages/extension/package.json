@@ -2,7 +2,7 @@
   "name": "@agentcue/extension",
   "version": "0.0.0",
   "private": true,
-  "description": "Manifest V3 browser extension for agentcue — pick DOM elements on any page and push Cues straight to your local Agent CLI.",
+  "description": "Manifest V3 browser extension for agentcue — pick DOM elements on any page and sync Cues to your local agentcue daemon (MCP / Skill).",
   "license": "MIT",
   "type": "module",
   "scripts": {

@@ -1,52 +1,58 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+  request as httpRequest,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
-  createDispatcher,
-  type AgentExecutor,
-  type Dispatcher,
-} from "./server/dispatcher.ts";
+  DEFAULT_DAEMON_HOST,
+  DEFAULT_DAEMON_PORT,
+  ensureDaemon,
+} from "./server/daemon.ts";
 import {
+  buildCorsHeaders,
   createBridgeHandler,
   isAllowedHost,
+  isAllowedOrigin,
+  parseRequestUrl,
   resolveClientBundlePath,
   sendJson,
   type BridgeHandler,
 } from "./server/handler.ts";
-import { SUPPORTED_AGENTS, type AgentId } from "./shared/types.ts";
+import { extractRequestToken, verifyToken } from "./server/security.ts";
+import type { CueStore } from "./server/store.ts";
 
-export type { AgentId, AgentExecutor, Dispatcher };
+export type { CueStore };
 
 export interface AgentcueViteOptions {
   /** Enable or disable the plugin in Vite dev server (default: true). */
   enabled?: boolean;
-  /** Default selected Agent Target in the browser capsule. */
-  defaultAgent?: AgentId;
   /**
-   * Workspace directory where the Agent CLI executes edits.
+   * Workspace directory reported as `projectRoot` for Cues from this Vite app.
    * Relative paths resolve from Vite's `root` (default: Vite's `root`).
    */
   cwd?: string;
   /** Mount path prefix on the Vite dev server (default: "/__agentcue"). */
   basePath?: string;
-  /** Explicit list of enabled Agent Targets (defaults to auto-detecting PATH). */
-  agents?: AgentId[];
-  /** Custom Agent CLI executor (useful for testing). */
-  executor?: AgentExecutor;
+  /** Shared local daemon host (default: "127.0.0.1"). */
+  daemonHost?: string;
+  /** Shared local daemon port (default: 4318). */
+  daemonPort?: number;
+  /** Auto-start the shared local daemon if not running (default: true). */
+  autoStartDaemon?: boolean;
+  /** Optional in-process CueStore (bypasses daemon proxy; useful for tests). */
+  store?: CueStore;
   /** Override bundled client overlay script (useful for testing). */
   clientScript?: string;
   /** Suppress the startup line printed beneath Vite's server URLs. */
   quiet?: boolean;
-  /** Optional authentication token required for bridge API requests. */
+  /** Optional authentication token required for API requests. */
   token?: string;
   /** Additional allowed CORS origins beyond loopback and browser extensions. */
   allowedOrigins?: string[];
   /** Additional allowed Host header values beyond loopback. */
   allowedHosts?: string[];
-  /**
-   * Pass agent CLI permission/sandbox bypass flags.
-   * Default true. Set false to match `agentcue --safe`.
-   */
-  unsafeSkipPermissions?: boolean;
 }
 
 export interface AgentcueHtmlTagDescriptor {
@@ -140,14 +146,171 @@ function isSameOriginRequest(
   }
   const secFetchSite = req.headers["sec-fetch-site"];
   const site = Array.isArray(secFetchSite) ? secFetchSite[0] : secFetchSite;
-  if (
-    site !== undefined &&
-    site !== "same-origin" &&
-    site !== "none"
-  ) {
+  if (site !== undefined && site !== "same-origin" && site !== "none") {
     return false;
   }
   return true;
+}
+
+function createDaemonProxyHandler(options: {
+  basePath: string;
+  daemonHost: string;
+  daemonPort: number;
+  projectRoot: string;
+  clientScript?: string;
+  clientBundlePath: string;
+  token?: string;
+  allowedOrigins?: string[];
+  allowedHosts?: string[];
+}): BridgeHandler {
+  const prefix = options.basePath.replace(/\/+$/, "");
+  const activeProxies = new Set<() => void>();
+
+  const resolveExpectedToken = () =>
+    options.token !== undefined
+      ? options.token.trim() || undefined
+      : process.env.AGENTCUE_TOKEN?.trim() || undefined;
+
+  function middleware(
+    req: IncomingMessage,
+    res: ServerResponse,
+    next?: (err?: unknown) => void
+  ) {
+    const method = req.method || "GET";
+    const urlObj = parseRequestUrl(req);
+    if (!urlObj) {
+      sendJson(res, 400, { ok: false, error: "Invalid request URL" });
+      return;
+    }
+    const pathname = urlObj.pathname;
+    if (pathname !== prefix && !pathname.startsWith(`${prefix}/`)) {
+      next?.();
+      return;
+    }
+    const subPath = pathname.slice(prefix.length) || "/";
+
+    if (!isAllowedHost(req.headers.host, options.allowedHosts)) {
+      sendJson(res, 403, { ok: false, error: "Forbidden host" });
+      return;
+    }
+
+    const rawOrigin = req.headers.origin;
+    const originHeader = Array.isArray(rawOrigin) ? rawOrigin[0] : rawOrigin;
+    if (
+      originHeader !== undefined &&
+      !isAllowedOrigin(
+        originHeader,
+        options.allowedOrigins,
+        options.allowedHosts
+      )
+    ) {
+      sendJson(res, 403, { ok: false, error: "Forbidden origin" });
+      return;
+    }
+
+    const corsHeaders = buildCorsHeaders(originHeader);
+    if (method === "OPTIONS") {
+      res.writeHead(204, corsHeaders);
+      res.end();
+      return;
+    }
+
+    if (method === "GET" && subPath === "/client.js") {
+      const scriptBody =
+        options.clientScript ??
+        (existsSync(options.clientBundlePath)
+          ? readFileSync(options.clientBundlePath, "utf-8")
+          : "console.error('[agentcue] dist/client.js not built yet.');");
+      const injected = [
+        `window.__AGENTCUE_ORIGIN__=${JSON.stringify(prefix)};`,
+        `window.__AGENTCUE_PROJECT_ROOT__=${JSON.stringify(options.projectRoot)};`,
+        scriptBody,
+      ].join("\n");
+      res.writeHead(200, {
+        ...corsHeaders,
+        "Content-Type": "application/javascript; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
+      res.end(injected);
+      return;
+    }
+
+    const expectedToken = resolveExpectedToken();
+    const isProtected = subPath.startsWith("/api/") || subPath === "/mcp";
+    if (isProtected && expectedToken && subPath !== "/api/health") {
+      const provided = extractRequestToken(req, urlObj);
+      if (!verifyToken(provided, expectedToken)) {
+        sendJson(res, 401, { ok: false, error: "Unauthorized" }, corsHeaders);
+        return;
+      }
+    }
+
+    const proxyHeaders: Record<string, string | string[] | undefined> = {
+      ...req.headers,
+      host: `${options.daemonHost}:${options.daemonPort}`,
+    };
+    delete proxyHeaders.origin;
+    if (expectedToken && !proxyHeaders["x-agentcue-token"]) {
+      proxyHeaders["x-agentcue-token"] = expectedToken;
+    }
+
+    const upstream = httpRequest(
+      {
+        hostname: options.daemonHost,
+        port: options.daemonPort,
+        method,
+        path: `${subPath}${urlObj.search}`,
+        headers: proxyHeaders,
+      },
+      (upstreamRes) => {
+        const responseHeaders: Record<string, string | string[] | undefined> = {
+          ...upstreamRes.headers,
+          ...corsHeaders,
+        };
+        res.writeHead(upstreamRes.statusCode ?? 502, responseHeaders);
+        upstreamRes.pipe(res);
+      }
+    );
+
+    const abortUpstream = () => {
+      upstream.destroy();
+      activeProxies.delete(abortUpstream);
+    };
+    activeProxies.add(abortUpstream);
+
+    upstream.on("error", () => {
+      activeProxies.delete(abortUpstream);
+      if (!res.headersSent) {
+        sendJson(
+          res,
+          503,
+          {
+            ok: false,
+            error: `agentcue daemon unavailable at http://${options.daemonHost}:${options.daemonPort}`,
+          },
+          corsHeaders
+        );
+      } else if (!res.writableEnded) {
+        res.end();
+      }
+    });
+
+    res.on("close", () => {
+      activeProxies.delete(abortUpstream);
+      upstream.destroy();
+    });
+
+    req.pipe(upstream);
+  }
+
+  function dispose() {
+    for (const abort of activeProxies) {
+      abort();
+    }
+    activeProxies.clear();
+  }
+
+  return { middleware, dispose };
 }
 
 export function agentcue(
@@ -155,6 +318,8 @@ export function agentcue(
 ): AgentcueVitePlugin {
   const enabled = options.enabled ?? true;
   const rawBasePath = options.basePath ?? "/__agentcue";
+  const daemonHost = options.daemonHost ?? DEFAULT_DAEMON_HOST;
+  const daemonPort = options.daemonPort ?? DEFAULT_DAEMON_PORT;
   let resolvedRoot = process.cwd();
   let mountPath = normalizeMountPath("/", rawBasePath);
   let activeBridge: BridgeHandler | null = null;
@@ -180,25 +345,44 @@ export function agentcue(
       mountPath = normalizeMountPath(base, rawBasePath);
       const cwd = options.cwd ? resolve(root, options.cwd) : resolve(root);
 
-      const dispatcher = createDispatcher({
-        cwd,
-        agents: options.agents,
-        defaultAgent: options.defaultAgent,
-        executor: options.executor,
-        unsafeSkipPermissions: options.unsafeSkipPermissions,
-      });
-
       activeBridge?.dispose();
-      const bridge = createBridgeHandler({
-        dispatcher,
-        basePath: mountPath,
-        clientOrigin: mountPath,
-        clientScript: options.clientScript,
-        clientBundlePath: resolveClientBundlePath(),
-        token: options.token,
-        allowedOrigins: options.allowedOrigins,
-        allowedHosts: options.allowedHosts,
-      });
+
+      let bridge: BridgeHandler;
+      if (options.store) {
+        bridge = createBridgeHandler({
+          store: options.store,
+          basePath: mountPath,
+          clientOrigin: mountPath,
+          projectRoot: cwd,
+          clientScript: options.clientScript,
+          clientBundlePath: resolveClientBundlePath(),
+          token: options.token,
+          allowedOrigins: options.allowedOrigins,
+          allowedHosts: options.allowedHosts,
+          port: daemonPort,
+        });
+      } else {
+        if (options.autoStartDaemon !== false) {
+          void ensureDaemon({
+            host: daemonHost,
+            port: daemonPort,
+            token: resolveExpectedToken(),
+          }).catch(() => {
+            // Daemon may be started manually later; proxy returns 503 until available
+          });
+        }
+        bridge = createDaemonProxyHandler({
+          basePath: mountPath,
+          daemonHost,
+          daemonPort,
+          projectRoot: cwd,
+          clientScript: options.clientScript,
+          clientBundlePath: resolveClientBundlePath(),
+          token: options.token,
+          allowedOrigins: options.allowedOrigins,
+          allowedHosts: options.allowedHosts,
+        });
+      }
       activeBridge = bridge;
 
       server.middlewares.use((req, res, next) => {
@@ -237,18 +421,12 @@ export function agentcue(
         const originalPrintUrls = server.printUrls.bind(server);
         server.printUrls = () => {
           originalPrintUrls();
-          const state = dispatcher.getState();
-          const agentList = SUPPORTED_AGENTS.map((a) =>
-            state.agents.includes(a)
-              ? `\x1b[32m✓ ${a}\x1b[0m`
-              : `\x1b[90m✗ ${a}\x1b[0m`
-          ).join("  ");
           const expectedToken = resolveExpectedToken();
           const tokenNote = expectedToken
             ? ` · token: \x1b[33m?agentcue_token=${expectedToken}\x1b[0m`
             : "";
           server.config.logger.info(
-            `  \x1b[36m➜\x1b[0m  \x1b[1magentcue\x1b[0m: press \x1b[1mCmd/Ctrl + Shift + F\x1b[0m in browser · ${agentList}${tokenNote}`
+            `  \x1b[36m➜\x1b[0m  \x1b[1magentcue\x1b[0m: press \x1b[1mCmd/Ctrl + Shift + F\x1b[0m · daemon \x1b[36mhttp://${daemonHost}:${daemonPort}\x1b[0m · MCP \x1b[36m/mcp\x1b[0m${tokenNote}`
           );
         };
       }

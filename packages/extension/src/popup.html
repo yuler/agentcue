@@ -397,12 +397,26 @@
           <span class="switch-track"></span>
         </span>
       </label>
+      <label class="ext-state-row" id="auto-sync-row" for="toggle-autosync-switch">
+        <div class="ext-state-info">
+          <span>Auto-sync offline Cues</span>
+        </div>
+        <span class="switch">
+          <input
+            type="checkbox"
+            role="switch"
+            id="toggle-autosync-switch"
+            aria-label="Automatically sync offline Cues when daemon connects"
+          />
+          <span class="switch-track"></span>
+        </span>
+      </label>
       <div class="conflict-tip" id="conflict-tip" hidden></div>
     </div>
 
-    <div class="bridge-meta" id="bridge-details">Checking local bridge…</div>
+    <div class="bridge-meta" id="bridge-details">Checking local daemon…</div>
 
-    <label class="field-label" for="bridge-origin">Local Bridge URL</label>
+    <label class="field-label" for="bridge-origin">Local Daemon URL</label>
     <div class="input-row">
       <input
         type="text"

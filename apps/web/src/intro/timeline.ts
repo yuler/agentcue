@@ -70,8 +70,8 @@ export const STEP_STILLS = [3.95, 6.65, 8.15, REST_TIME];
 
 const NOTE = { en: "Make it green", zh: "改成绿色" };
 const ARIA = {
-  en: "Animated walkthrough: pick a button on the page with agentcue, type “Make it green”, push the Cue to the agy CLI, and the button turns green after HMR reload.",
-  zh: "动画演示：用 agentcue 选中页面上的按钮，输入“改成绿色”，把 Cue 推送给 agy CLI，HMR 热重载后按钮变绿。",
+  en: "Animated walkthrough: pick a button on the page with agentcue, type “Make it green”, submit the Cue to the local daemon for your MCP agent, and the button turns green after HMR reload.",
+  zh: "动画演示：用 agentcue 选中页面上的按钮，输入“改成绿色”，提交 Cue 到本地守护服务供 MCP Agent 消费，HMR 热重载后按钮变绿。",
 };
 
 export function buildKeys(refs: StageRefs, mac: boolean) {
@@ -194,7 +194,7 @@ export function createTimeline(refs: StageRefs, anchors: Anchors): Timeline {
       on(ov.capsule, "expanded", expanded);
       on(ov.launcher, "hidden", expanded);
       on(ov.launcher, "done", within(t, T.done, T.launcherDoneEnd));
-      text(ov.launcherText, within(t, T.collapse, T.done) ? "agy editing…" : "");
+      text(ov.launcherText, within(t, T.collapse, T.done) ? "Working…" : "");
       const dot = running ? "status-dot running" : "status-dot";
       if (ov.statusDot.className !== dot) ov.statusDot.className = dot;
       if (ov.launcherDot.className !== dot) ov.launcherDot.className = dot;
@@ -222,9 +222,9 @@ export function createTimeline(refs: StageRefs, anchors: Anchors): Timeline {
       if (refs.termStatus.dataset.state !== termState) refs.termStatus.dataset.state = termState;
       text(
         refs.termStatusText,
-        termState === "done" ? "DONE · 2.4s" : termState === "running" ? "RUNNING · agy" : "READY :4318",
+        termState === "done" ? "RESOLVED · 2.4s" : termState === "running" ? "MCP · WORKING" : "READY :4318",
       );
-      text(refs.termTitle, t >= T.run ? "zsh — ~/projects/my-web-app (agy)" : "zsh — ~/projects/my-web-app");
+      text(refs.termTitle, t >= T.run ? "MCP — agentcue daemon (:4318)" : "zsh — ~/projects/my-web-app");
       text(refs.termNote, `“${NOTE[lang]}”`);
       for (const line of refs.termLines) {
         const at = Number(line.dataset.at);

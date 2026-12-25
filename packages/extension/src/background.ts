@@ -1,6 +1,10 @@
+// SSE hub and badge/notification helpers live in ./sse-hub.ts; offline queue in ./offline-queue.ts
 import {
-  buildBridgeAuthHeaders,
-  consumeSseResponse,
+  enqueueOfflineCue,
+  loadOfflineQueue,
+  syncOfflineQueue,
+} from "./offline-queue.ts";
+import {
   DEFAULT_BRIDGE_ORIGIN,
   DEFAULT_EXTENSION_SETTINGS,
   fetchBridgeState,
@@ -15,11 +19,13 @@ import {
   type EmbeddedSdkSource,
   type ExtensionSettings,
   type RuntimeRequestMessage,
-  type SsePortMessage,
   type TabStateResult,
   type TabToggleResult,
 } from "./protocol.ts";
-import type { ServerEvent } from "../../agentcue/src/shared/types.ts";
+import {
+  createSharedSseHub as createSseHubWithLoader,
+  updateGlobalBadge,
+} from "./sse-hub.ts";
 
 const DEFAULT_ICON_PATHS: Record<string, string> = {
   "16": "icons/icon-16.png",
@@ -53,6 +59,10 @@ async function loadSettings(): Promise<ExtensionSettings> {
   }
 }
 
+export function createSharedSseHub() {
+  return createSseHubWithLoader(loadSettings);
+}
+
 async function saveSettings(
   next: Partial<ExtensionSettings>
 ): Promise<ExtensionSettings> {
@@ -70,7 +80,6 @@ async function syncGlobalIcon(enabled: boolean): Promise<void> {
     await chrome.action.setTitle?.({
       title: enabled ? "agentcue (Cmd/Ctrl+Shift+F)" : "agentcue · Disabled",
     });
-    await chrome.action.setBadgeText?.({ text: "" });
   } catch {
     // ignore action errors
   }
@@ -94,7 +103,6 @@ async function setTabIcon(tabId: number, mode: TabIconMode): Promise<void> {
   try {
     await chrome.action.setIcon({ tabId, path });
     await chrome.action.setTitle?.({ tabId, title });
-    await chrome.action.setBadgeText?.({ tabId, text: "" });
   } catch {
     // ignore if tab closed
   }
@@ -140,7 +148,10 @@ async function detectEmbeddedPageSdk(
         const roots = document.querySelectorAll("agentcue-root");
         for (let i = 0; i < roots.length; i++) {
           const el = roots[i];
-          if (el.shadowRoot !== null || el.hasAttribute("data-agentcue-embedded")) {
+          if (
+            el.shadowRoot !== null ||
+            el.hasAttribute("data-agentcue-embedded")
+          ) {
             return scriptSource ?? "sdk";
           }
         }
@@ -166,9 +177,7 @@ async function injectAndToggleOnTab(
     files: ["content.js"],
     world: "ISOLATED",
   });
-
   await injectPageHintExtractor(tabId);
-
   const res = await chrome.tabs.sendMessage<{
     active?: boolean;
     embedded?: boolean;
@@ -178,7 +187,6 @@ async function injectAndToggleOnTab(
     bridgeOrigin: settings.bridgeOrigin,
     showFloatingBar: settings.showFloatingBar,
   });
-
   return {
     active: Boolean(res?.active),
     embedded: Boolean(res?.embedded),
@@ -193,7 +201,6 @@ async function toggleTabPickMode(
   if (tabUrl !== undefined && !isInjectableTabUrl(tabUrl)) {
     return { ok: false, active: false, error: "Page is not injectable" };
   }
-
   const settings = await loadSettings();
   const embeddedSource = await detectEmbeddedPageSdk(tabId);
   if (embeddedSource) {
@@ -206,7 +213,6 @@ async function toggleTabPickMode(
       error: "Page already embeds agentcue",
     };
   }
-
   if (!settings.enabled) {
     await setTabIcon(tabId, "disabled");
     return {
@@ -216,7 +222,6 @@ async function toggleTabPickMode(
       error: "Extension is disabled",
     };
   }
-
   try {
     const res = await injectAndToggleOnTab(tabId, settings);
     if (res.embedded) {
@@ -245,17 +250,15 @@ async function queryTabActiveState(
   tabUrl?: string
 ): Promise<TabStateResult> {
   const settings = await loadSettings();
+  const base = {
+    enabled: settings.enabled,
+    showFloatingBar: settings.showFloatingBar,
+    autoSyncOffline: settings.autoSyncOffline,
+  };
   if (!isInjectableTabUrl(tabUrl)) {
     await setTabIcon(tabId, settings.enabled ? "default" : "disabled");
-    return {
-      injectable: false,
-      active: false,
-      embedded: false,
-      enabled: settings.enabled,
-      showFloatingBar: settings.showFloatingBar,
-    };
+    return { injectable: false, active: false, embedded: false, ...base };
   }
-
   const embeddedSource = await detectEmbeddedPageSdk(tabId);
   const embedded = Boolean(embeddedSource);
   if (!settings.enabled) {
@@ -265,11 +268,9 @@ async function queryTabActiveState(
       active: false,
       embedded,
       ...(embeddedSource ? { embeddedSource } : {}),
-      enabled: false,
-      showFloatingBar: settings.showFloatingBar,
+      ...base,
     };
   }
-
   if (embeddedSource) {
     await setTabIcon(tabId, "embedded");
     return {
@@ -277,19 +278,15 @@ async function queryTabActiveState(
       active: false,
       embedded: true,
       embeddedSource,
-      enabled: true,
-      showFloatingBar: settings.showFloatingBar,
+      ...base,
     };
   }
-
   try {
     const res = await chrome.tabs.sendMessage<{
       active?: boolean;
       embedded?: boolean;
       embeddedSource?: EmbeddedSdkSource;
-    }>(tabId, {
-      type: "ext:get-state",
-    });
+    }>(tabId, { type: "ext:get-state" });
     if (res?.embedded) {
       await setTabIcon(tabId, "embedded");
       return {
@@ -297,28 +294,15 @@ async function queryTabActiveState(
         active: false,
         embedded: true,
         embeddedSource: res.embeddedSource ?? "sdk",
-        enabled: true,
-        showFloatingBar: settings.showFloatingBar,
+        ...base,
       };
     }
     const active = Boolean(res?.active);
     await setTabIcon(tabId, active ? "active" : "default");
-    return {
-      injectable: true,
-      active,
-      embedded: false,
-      enabled: true,
-      showFloatingBar: settings.showFloatingBar,
-    };
+    return { injectable: true, active, embedded: false, ...base };
   } catch {
     await setTabIcon(tabId, "default");
-    return {
-      injectable: true,
-      active: false,
-      embedded: false,
-      enabled: true,
-      showFloatingBar: settings.showFloatingBar,
-    };
+    return { injectable: true, active: false, embedded: false, ...base };
   }
 }
 
@@ -329,16 +313,11 @@ async function updateExtensionSettings(
 ): Promise<TabStateResult> {
   const merged = await saveSettings(patch);
   await syncGlobalIcon(merged.enabled);
-
   try {
     const tabs = await chrome.tabs.query({});
     for (const tab of tabs) {
       if (typeof tab.id !== "number") continue;
-      if (!merged.enabled) {
-        await setTabIcon(tab.id, "disabled");
-      } else {
-        await setTabIcon(tab.id, "default");
-      }
+      await setTabIcon(tab.id, merged.enabled ? "default" : "disabled");
       if (isInjectableTabUrl(tab.url)) {
         try {
           await chrome.tabs.sendMessage(tab.id, {
@@ -355,7 +334,6 @@ async function updateExtensionSettings(
   } catch {
     // ignore tab query errors
   }
-
   if (typeof activeTabId === "number") {
     return queryTabActiveState(activeTabId, activeTabUrl);
   }
@@ -365,6 +343,7 @@ async function updateExtensionSettings(
     embedded: false,
     enabled: merged.enabled,
     showFloatingBar: merged.showFloatingBar,
+    autoSyncOffline: merged.autoSyncOffline,
   };
 }
 
@@ -372,9 +351,7 @@ function isAuthorizedTabSender(sender: chrome.runtime.MessageSender): boolean {
   if (chrome.runtime.id && sender.id && sender.id !== chrome.runtime.id) {
     return false;
   }
-  if (typeof sender.tab?.id !== "number") {
-    return false;
-  }
+  if (typeof sender.tab?.id !== "number") return false;
   return isInjectableTabUrl(sender.tab.url);
 }
 
@@ -385,164 +362,12 @@ function isExtensionPageSender(sender: chrome.runtime.MessageSender): boolean {
   return !sender.tab;
 }
 
-export function createSharedSseHub() {
-  const ports = new Set<chrome.runtime.Port>();
-  let abortController: AbortController | null = null;
-  let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let streamOpen = false;
-  let openOrigin = DEFAULT_EXTENSION_SETTINGS.bridgeOrigin;
-  let lastStateEvent: ServerEvent | null = null;
-  let connectGeneration = 0;
-
-  const postToPort = (port: chrome.runtime.Port, msg: SsePortMessage) => {
-    try {
-      port.postMessage(msg);
-    } catch {
-      ports.delete(port);
-    }
-  };
-
-  const broadcast = (msg: SsePortMessage) => {
-    for (const port of [...ports]) {
-      postToPort(port, msg);
-    }
-  };
-
-  const stopUpstream = () => {
-    if (retryTimer) {
-      clearTimeout(retryTimer);
-      retryTimer = null;
-    }
-    if (abortController) {
-      abortController.abort();
-      abortController = null;
-    }
-    streamOpen = false;
-  };
-
-  const isCurrentAttempt = (generation: number) => generation === connectGeneration;
-
-  const invalidateConnectAttempts = () => {
-    connectGeneration += 1;
-    stopUpstream();
-  };
-
-  const scheduleRetry = (generation: number) => {
-    retryTimer = setTimeout(() => {
-      if (isCurrentAttempt(generation) && ports.size > 0) {
-        void connectLoop();
-      }
-    }, 2500);
-  };
-
-  const connectLoop = async () => {
-    const generation = ++connectGeneration;
-    stopUpstream();
-    if (ports.size === 0) return;
-
-    const { bridgeOrigin, bridgeToken } = await loadSettings();
-    if (!isCurrentAttempt(generation) || ports.size === 0) return;
-
-    const controller = new AbortController();
-    abortController = controller;
-
-    try {
-      const res = await fetch(`${bridgeOrigin}/api/events`, {
-        method: "GET",
-        headers: {
-          Accept: "text/event-stream",
-          ...buildBridgeAuthHeaders(bridgeToken),
-        },
-        cache: "no-store",
-        signal: controller.signal,
-      });
-
-      if (!isCurrentAttempt(generation) || ports.size === 0) {
-        try {
-          await res.body?.cancel();
-        } catch {
-          // ignore
-        }
-        return;
-      }
-
-      if (!res.ok || !res.body) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-
-      streamOpen = true;
-      openOrigin = bridgeOrigin;
-      broadcast({ type: "sse:open", bridgeOrigin });
-
-      await consumeSseResponse(res.body, (event) => {
-        if (!isCurrentAttempt(generation)) return;
-        if (event.type === "state") {
-          lastStateEvent = event;
-        }
-        broadcast({ type: "sse:event", event });
-      });
-
-      if (!isCurrentAttempt(generation)) return;
-
-      streamOpen = false;
-      if (ports.size > 0 && !controller.signal.aborted) {
-        broadcast({ type: "sse:error" });
-        scheduleRetry(generation);
-      }
-    } catch {
-      if (!isCurrentAttempt(generation)) return;
-      streamOpen = false;
-      if (ports.size > 0 && !controller.signal.aborted) {
-        broadcast({ type: "sse:error" });
-        scheduleRetry(generation);
-      }
-    }
-  };
-
-  chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName === "local" && changes[STORAGE_SETTINGS_KEY]) {
-      const prev = normalizeSettings(changes[STORAGE_SETTINGS_KEY].oldValue);
-      const next = normalizeSettings(changes[STORAGE_SETTINGS_KEY].newValue);
-      if (
-        (prev.bridgeOrigin !== next.bridgeOrigin ||
-          prev.bridgeToken !== next.bridgeToken) &&
-        ports.size > 0
-      ) {
-        lastStateEvent = null;
-        void connectLoop();
-      }
-    }
-  });
-
-  return {
-    attach(port: chrome.runtime.Port) {
-      const wasEmpty = ports.size === 0;
-      ports.add(port);
-
-      port.onDisconnect.addListener(() => {
-        ports.delete(port);
-        if (ports.size === 0) {
-          invalidateConnectAttempts();
-        }
-      });
-
-      if (streamOpen) {
-        postToPort(port, { type: "sse:open", bridgeOrigin: openOrigin });
-        if (lastStateEvent) {
-          postToPort(port, { type: "sse:event", event: lastStateEvent });
-        }
-      } else if (wasEmpty && !abortController && !retryTimer) {
-        void connectLoop();
-      }
-    },
-  };
-}
-
 export function initBackground(): void {
   const sseHub = createSharedSseHub();
 
   const initIconState = () => {
     void loadSettings().then((s) => syncGlobalIcon(s.enabled));
+    void loadOfflineQueue().then((q) => updateGlobalBadge(0, q.length));
   };
 
   chrome.runtime.onInstalled?.addListener(initIconState);
@@ -578,6 +403,7 @@ export function initBackground(): void {
           embedded: false,
           enabled: true,
           showFloatingBar: true,
+          autoSyncOffline: false,
         });
         return false;
       }
@@ -593,6 +419,7 @@ export function initBackground(): void {
           embedded: false,
           enabled: true,
           showFloatingBar: true,
+          autoSyncOffline: false,
         });
         return false;
       }
@@ -600,6 +427,9 @@ export function initBackground(): void {
       if (typeof msg.enabled === "boolean") patch.enabled = msg.enabled;
       if (typeof msg.showFloatingBar === "boolean") {
         patch.showFloatingBar = msg.showFloatingBar;
+      }
+      if (typeof msg.autoSyncOffline === "boolean") {
+        patch.autoSyncOffline = msg.autoSyncOffline;
       }
       void updateExtensionSettings(patch, msg.tabId, msg.tabUrl).then(
         sendResponse
@@ -615,9 +445,7 @@ export function initBackground(): void {
       const tabId = sender.tab!.id!;
       void (async () => {
         const s = await loadSettings();
-        if (s.enabled && msg.active) {
-          await injectPageHintExtractor(tabId);
-        }
+        if (s.enabled && msg.active) await injectPageHintExtractor(tabId);
         await setTabIcon(
           tabId,
           !s.enabled ? "disabled" : msg.active ? "active" : "default"
@@ -651,11 +479,7 @@ export function initBackground(): void {
         return false;
       }
       if (!isValidCuePayload(msg.payload)) {
-        sendResponse({
-          ok: false,
-          status: 400,
-          error: "Invalid Cue payload",
-        });
+        sendResponse({ ok: false, status: 400, error: "Invalid Cue payload" });
         return false;
       }
       void (async () => {
@@ -670,11 +494,48 @@ export function initBackground(): void {
       return true;
     }
 
+    if (msg.type === "ext:queue-offline-cue") {
+      if (!isAuthorizedTabSender(sender) || !isValidCuePayload(msg.payload)) {
+        sendResponse({ ok: false, queuedCount: 0 });
+        return false;
+      }
+      void enqueueOfflineCue(msg.payload).then(async (res) => {
+        await updateGlobalBadge(0, res.queuedCount);
+        sendResponse(res);
+      });
+      return true;
+    }
+
+    if (msg.type === "ext:get-offline-queue") {
+      if (!isAuthorizedTabSender(sender) && !isExtensionPageSender(sender)) {
+        sendResponse({ count: 0 });
+        return false;
+      }
+      void loadOfflineQueue().then((q) => sendResponse({ count: q.length }));
+      return true;
+    }
+
+    if (msg.type === "ext:sync-offline-cues") {
+      if (!isAuthorizedTabSender(sender) && !isExtensionPageSender(sender)) {
+        sendResponse({ synced: 0, remaining: 0 });
+        return false;
+      }
+      void (async () => {
+        const settings = await loadSettings();
+        const res = await syncOfflineQueue(
+          settings.bridgeOrigin,
+          settings.bridgeToken
+        );
+        await updateGlobalBadge(0, res.remaining);
+        sendResponse(res);
+      })();
+      return true;
+    }
+
     if (msg.type === "ext:check-bridge") {
       if (!isExtensionPageSender(sender)) {
         sendResponse({
           ok: false,
-          reachable: false,
           bridgeOrigin: DEFAULT_BRIDGE_ORIGIN,
           error: "Unauthorized sender",
         });

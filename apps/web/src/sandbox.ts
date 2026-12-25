@@ -1,16 +1,16 @@
 /**
  * Mock EventSource + fetch shim for the agentcue overlay on the static website.
  * Sets window.__AGENTCUE_ORIGIN__ and patches EventSource/fetch so the real
- * <agentcue-root> Shadow DOM toolbar connects in "Ready" state.
+ * <agentcue-root> Shadow DOM toolbar connects in "Ready" state and simulates
+ * an MCP agent consuming and resolving submitted Cues.
  */
 import { getCurrentLang } from "./i18n.ts";
 import { formatCuePrompt } from "../../../packages/agentcue/src/shared/prompt.ts";
-import {
-  SUPPORTED_AGENTS,
-  type AgentId,
-  type CuePayload,
-  type DispatcherState,
-  type ServerEvent,
+import type {
+  CuePayload,
+  DaemonState,
+  ServerEvent,
+  StoredCue,
 } from "../../../packages/agentcue/src/shared/types.ts";
 
 const SIM_ORIGIN = "http://agentcue.local.sim";
@@ -30,29 +30,11 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function formatCliPreview(agent: AgentId, continueSession: boolean): string {
-  const cont = continueSession ? " --continue" : "";
-  switch (agent) {
-    case "agy":
-      return `agy --dangerously-skip-permissions${cont} -p "&lt;cue&gt;"`;
-    case "claude":
-      return `claude --dangerously-skip-permissions${cont} -p "&lt;cue&gt;"`;
-    case "cursor-agent":
-      return `cursor-agent --force${cont} -p "&lt;cue&gt;"`;
-    case "codex":
-      return continueSession
-        ? `codex exec resume --dangerously-bypass-approvals-and-sandbox --last "&lt;cue&gt;"`
-        : `codex exec --dangerously-bypass-approvals-and-sandbox "&lt;cue&gt;"`;
-    case "pi":
-      return `pi --approve${cont} -p -- "&lt;cue&gt;"`;
-  }
-}
-
 function setTerminalHeader(
   state: "idle" | "running" | "done",
   enText: string,
   zhText: string,
-  title = "zsh — ~/projects/my-web-app",
+  title = "MCP — agentcue daemon (:4318)",
 ) {
   const lang = getCurrentLang();
   const titleEl = document.getElementById("terminal-title");
@@ -76,17 +58,17 @@ function renderIdleTerminal() {
   const logEl = document.getElementById("live-cue-log");
   if (!logEl) return;
 
-  const line1En = "# Waiting for your first Cue…";
-  const line1Zh = "# 等待你的第一个 Cue…";
+  const line1En = "# Waiting for your first Cue (watch_cues)…";
+  const line1Zh = "# 等待你的第一个 Cue (watch_cues)…";
   const line2En =
     "# Press Cmd/Ctrl + Shift + F, click an element, add a note, and hit Cmd/Ctrl + Enter.";
   const line2Zh =
-    "# 按 Cmd/Ctrl + Shift + F，点击元素，输入备注，然后按 Cmd/Ctrl + Enter 发送。";
+    "# 按 Cmd/Ctrl + Shift + F，点击元素，输入备注，然后按 Cmd/Ctrl + Enter 提交。";
 
-  logEl.innerHTML = `<span class="term-line"><span class="term-prompt">~/projects/my-web-app $</span> <span class="term-cmd">npx agentcue</span></span>
-<span class="term-line"><span class="term-brand">✦ agentcue</span> bridge listening on <span class="term-bold">http://127.0.0.1:4318</span></span>
-<span class="term-line"><span class="term-dim">  Workspace :</span> ~/projects/my-web-app</span>
-<span class="term-line"><span class="term-dim">  Agents    :</span> <span class="term-ok">✓ agy</span>  <span class="term-ok">✓ claude</span>  <span class="term-ok">✓ cursor-agent</span>  <span class="term-ok">✓ codex</span>  <span class="term-ok">✓ pi</span></span>
+  logEl.innerHTML = `<span class="term-line"><span class="term-prompt">~/projects/my-web-app $</span> <span class="term-cmd">npx agentcue mcp</span></span>
+<span class="term-line"><span class="term-brand">✦ agentcue</span> daemon listening on <span class="term-bold">http://127.0.0.1:4318</span></span>
+<span class="term-line"><span class="term-dim">  MCP HTTP  :</span> http://127.0.0.1:4318/mcp</span>
+<span class="term-line"><span class="term-dim">  Clients   :</span> <span class="term-ok">✓ Claude Code</span>  <span class="term-ok">✓ Cursor</span>  <span class="term-ok">✓ Codex</span>  <span class="term-ok">✓ Antigravity</span></span>
 
 <span class="term-line term-comment" data-en="${line1En}" data-zh="${line1Zh}">${lang === "zh" ? line1Zh : line1En}</span>
 <span class="term-line"><span class="term-comment" data-en="${line2En}" data-zh="${line2Zh}">${lang === "zh" ? line2Zh : line2En}</span><span class="term-cursor" aria-hidden="true"></span></span>`;
@@ -140,19 +122,18 @@ function applySimulatedVisualEdit(selector: string, note: string) {
   }
 }
 
-/** Install shims and set __AGENTCUE_ORIGIN__. Returns cleanup function. */
+/** Install shims and set __AGENTCUE_ORIGIN__. */
 export function initSandbox() {
   window.__AGENTCUE_ORIGIN__ = SIM_ORIGIN;
 
   const sseListeners = new Set<(evt: ServerEvent) => void>();
-  const simState: DispatcherState = {
-    cwd: "~/projects/my-web-app",
-    agents: [...SUPPORTED_AGENTS],
-    defaultAgent: "agy",
-    status: "idle",
-    activeCue: null,
-    queuedCount: 0,
-    lastResult: null,
+  const simState: DaemonState = {
+    version: "demo",
+    port: 4318,
+    sessions: [],
+    cues: [],
+    pendingCount: 0,
+    acknowledgedCount: 0,
   };
 
   function broadcast(evt: ServerEvent) {
@@ -189,83 +170,102 @@ export function initSandbox() {
 
   const nativeFetch = window.fetch.bind(window);
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (url === `${SIM_ORIGIN}/api/cue` && init?.method === "POST") {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    if (
+      (url === `${SIM_ORIGIN}/api/cues` || url === `${SIM_ORIGIN}/api/cue`) &&
+      init?.method === "POST"
+    ) {
       const payload = JSON.parse(String(init.body || "{}")) as CuePayload;
-      const cueId = `sim-${Date.now().toString(36).slice(-6)}`;
-      const formatted = formatCuePrompt(payload);
+      const now = Date.now();
+      const cueId = `cue_${now.toString(36).slice(-6)}`;
+      const storedCue: StoredCue = {
+        id: cueId,
+        sessionId: "ses_demo",
+        pageOrigin: window.location.origin,
+        pageUrl: payload.pageUrl,
+        pageTitle: payload.pageTitle,
+        status: "pending",
+        pins: payload.pins.map((p, idx) => ({
+          ...p,
+          id: `pin_${idx + 1}_${now.toString(36).slice(-4)}`,
+          status: "pending",
+          updatedAt: now,
+        })),
+        createdAt: now,
+        updatedAt: now,
+      };
+      const formatted = formatCuePrompt(storedCue);
       const lang = getCurrentLang();
-      const cliCmd = formatCliPreview(payload.agent, payload.continueSession);
-      const contLabel = payload.continueSession ? " (continue)" : "";
 
       setTerminalHeader(
         "running",
-        `RUNNING · ${payload.agent}`,
-        `运行中 · ${payload.agent}`,
-        `zsh — ~/projects/my-web-app (${payload.agent})`,
+        "MCP · ack_cue",
+        "MCP · 处理中",
+        "MCP — agentcue daemon (:4318)",
       );
 
       const logEl = document.getElementById("live-cue-log");
       if (logEl) {
-        const runEn = `⟳ Applying visual Cue via ${payload.agent}…`;
-        const runZh = `⟳ 正在通过 ${payload.agent} 应用视觉变更…`;
-        logEl.innerHTML = `<span class="term-line"><span class="term-info">▶ [agentcue]</span> Running <span class="term-bold">${escapeHtml(payload.agent)}</span>${contLabel} <span class="term-dim">· cue ${cueId}</span></span>
-<span class="term-line"><span class="term-prompt">~/projects/my-web-app $</span> <span class="term-cmd">${cliCmd}</span></span>
+        const runEn = `⟳ Agent consumed ${cueId} via watch_cues → ack_cue…`;
+        const runZh = `⟳ Agent 通过 watch_cues 收到 ${cueId} → ack_cue 处理中…`;
+        logEl.innerHTML = `<span class="term-line"><span class="term-info">▶ [mcp]</span> <span class="term-bold">watch_cues()</span> received <span class="term-dim">${cueId} (${payload.pins.length} pin)</span></span>
+<span class="term-line"><span class="term-prompt">agent →</span> <span class="term-cmd">ack_cue({ cueId: "${cueId}" })</span></span>
 <span class="term-payload">${escapeHtml(formatted)}</span>
 <span class="term-line" id="terminal-exec-line"><span class="term-running" data-en="${escapeHtml(runEn)}" data-zh="${escapeHtml(runZh)}">${escapeHtml(lang === "zh" ? runZh : runEn)}</span><span class="term-cursor" aria-hidden="true"></span></span>`;
       }
 
-      simState.status = "running";
-      simState.activeCue = {
-        cueId,
-        agent: payload.agent,
-        pinCount: payload.pins.length,
-        startedAt: Date.now(),
-      };
+      simState.cues = [...simState.cues, { ...storedCue, status: "acknowledged" }];
+      simState.acknowledgedCount = 1;
+      broadcast({ type: "cue:created", cue: storedCue });
       broadcast({ type: "state", state: { ...simState } });
 
       setTimeout(() => {
         for (const pin of payload.pins) {
           applySimulatedVisualEdit(pin.context.selector, pin.note);
         }
-        simState.status = "done";
-        simState.activeCue = null;
-        simState.lastResult = {
-          cueId,
-          agent: payload.agent,
-          ok: true,
-          durationMs: 650,
-          finishedAt: Date.now(),
+        const resolvedCue: StoredCue = {
+          ...storedCue,
+          status: "resolved",
+          summary: "Applied visual edits",
+          pins: storedCue.pins.map((p) => ({
+            ...p,
+            status: "resolved",
+            updatedAt: Date.now(),
+          })),
+          updatedAt: Date.now(),
         };
+        simState.cues = simState.cues.map((c) =>
+          c.id === cueId ? resolvedCue : c
+        );
+        simState.acknowledgedCount = 0;
 
         setTerminalHeader(
           "done",
-          `DONE · 650ms`,
-          `已完成 · 650ms`,
-          `zsh — ~/projects/my-web-app (${payload.agent})`,
+          "RESOLVED · 650ms",
+          "已解决 · 650ms",
+          "MCP — agentcue daemon (:4318)",
         );
 
         const execLine = document.getElementById("terminal-exec-line");
         if (execLine) {
           const curLang = getCurrentLang();
-          const doneEn = `finished cue ${cueId} (650ms) · HMR reloaded`;
-          const doneZh = `完成 cue ${cueId} (650ms) · HMR 已热重载`;
-          execLine.innerHTML = `<span class="term-ok">✓ [agentcue]</span> <span class="term-bold">${escapeHtml(payload.agent)}</span> <span data-en="${escapeHtml(doneEn)}" data-zh="${escapeHtml(doneZh)}">${escapeHtml(curLang === "zh" ? doneZh : doneEn)}</span><span class="term-cursor" aria-hidden="true"></span>`;
+          const doneEn = `resolve_cue("${cueId}") · HMR reloaded`;
+          const doneZh = `resolve_cue("${cueId}") · HMR 已热重载`;
+          execLine.innerHTML = `<span class="term-ok">✓ [mcp]</span> <span data-en="${escapeHtml(doneEn)}" data-zh="${escapeHtml(doneZh)}">${escapeHtml(curLang === "zh" ? doneZh : doneEn)}</span><span class="term-cursor" aria-hidden="true"></span>`;
         }
 
-        broadcast({
-          type: "cue:done",
-          cueId,
-          agent: payload.agent,
-          durationMs: 650,
-          log: "",
-        });
+        broadcast({ type: "cue:updated", cue: resolvedCue });
         broadcast({ type: "state", state: { ...simState } });
       }, 650);
 
       return new Response(
-        JSON.stringify({ ok: true, cueId, queuePosition: 1 }),
-        { status: 202, headers: { "Content-Type": "application/json" } },
+        JSON.stringify({ ok: true, cueId, cue: storedCue }),
+        { status: 201, headers: { "Content-Type": "application/json" } },
       );
     }
     return nativeFetch(input, init);
@@ -274,7 +274,11 @@ export function initSandbox() {
 
 /** Reset sandbox target elements to their original styles */
 export function resetSandboxTargets() {
-  const ids = ["sandbox-primary-btn", "sandbox-secondary-btn", "sandbox-card-target"];
+  const ids = [
+    "sandbox-primary-btn",
+    "sandbox-secondary-btn",
+    "sandbox-card-target",
+  ];
   for (const id of ids) {
     const el = document.getElementById(id);
     if (el) el.removeAttribute("style");

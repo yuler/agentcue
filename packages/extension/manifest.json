@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
-  "name": "agentcue — Visual UI Cues for Agent CLIs",
+  "name": "agentcue — Visual UI Cues for Coding Agents",
   "short_name": "agentcue",
   "version": "0.0.1",
-  "description": "Pick DOM elements in the browser, jot down quick UI edits, and push Cues straight to your local Agent CLI (agy, claude, cursor-agent, codex, pi).",
+  "description": "Pick DOM elements in the browser and stream structured UI edit Cues to any coding agent via the local agentcue daemon (MCP / Skill).",
   "permissions": [
     "activeTab",
     "scripting",
-    "storage"
+    "storage",
+    "notifications"
   ],
   "host_permissions": [
     "http://localhost/*",

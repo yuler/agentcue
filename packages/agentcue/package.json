@@ -1,7 +1,7 @@
 {
   "name": "agentcue",
   "version": "0.0.0",
-  "description": "Pick DOM nodes in the browser and push structured UI edit Cues straight to your local Agent CLI (agy, claude, cursor-agent, codex, pi).",
+  "description": "Pick DOM nodes in the browser and stream structured UI edit Cues to any coding agent via a shared local daemon, MCP server, and Agent Skill.",
   "license": "MIT",
   "homepage": "https://agentcue.yuler.dev",
   "repository": {
@@ -47,5 +47,9 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
   }
 }

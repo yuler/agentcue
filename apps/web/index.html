@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>agentcue — Push visual UI Cues straight to your Agent CLI</title>
+    <title>agentcue — Stream visual UI Cues to any coding agent via MCP &amp; Skill</title>
     <meta
       name="description"
-      content="Pick DOM nodes in the browser and push structured UI edit Cues straight to your local Agent CLI (agy, claude, cursor-agent, codex, pi)."
+      content="Pick DOM nodes in the browser and stream structured UI edit Cues to any coding agent via a shared local daemon, MCP server, and Agent Skill."
     />
     <link rel="icon" type="image/svg+xml" href="./logo.svg" />
     <link rel="stylesheet" href="./styles.css" />
@@ -112,9 +112,9 @@
           data-zh="指向任意元素，立即发送指令到 Agent CLI。"
         >Point at any element. Cue your Agent CLI immediately.</h1>
         <p class="subtitle"
-          data-en="Terminal coding agents can't see your rendered page. agentcue pushes structured visual Pins straight into agy, claude, cursor-agent, codex, or pi — your code updates and HMR reloads on the spot."
-          data-zh="终端编码 Agent 无法看到你渲染的页面。agentcue 将结构化的视觉 Pin 直接推送到 agy、claude、cursor-agent、codex 或 pi，代码即时更新并 HMR 热重载。"
-        >Terminal coding agents can't see your rendered page. agentcue pushes structured visual Pins straight into agy, claude, cursor-agent, codex, or pi — your code updates and HMR reloads on the spot.</p>
+          data-en="Terminal and IDE coding agents can't see your rendered page. agentcue streams structured visual Pins through a shared local daemon to any agent via MCP or Agent Skill — with live status synced back to your browser."
+          data-zh="终端与 IDE 编码 Agent 无法看到你渲染的页面。agentcue 通过共享本地守护服务，经由 MCP 或 Agent Skill 将结构化的视觉 Pin 实时交付给任意 Agent，并把处理状态同步回浏览器。"
+        >Terminal and IDE coding agents can't see your rendered page. agentcue streams structured visual Pins through a shared local daemon to any agent via MCP or Agent Skill — with live status synced back to your browser.</p>
 
         <!-- Intro animation (rendered by src/intro/) -->
         <div class="intro" id="intro"></div>
@@ -238,13 +238,13 @@
                 <span id="terminal-status-text" data-en="READY :4318" data-zh="就绪 :4318">READY :4318</span>
               </div>
             </div>
-            <div class="live-cue-log" id="live-cue-log"><span class="term-line"><span class="term-prompt">~/projects/my-web-app $</span> <span class="term-cmd">npx agentcue</span></span>
-<span class="term-line"><span class="term-brand">✦ agentcue</span> bridge listening on <span class="term-bold">http://127.0.0.1:4318</span></span>
-<span class="term-line"><span class="term-dim">  Workspace :</span> ~/projects/my-web-app</span>
-<span class="term-line"><span class="term-dim">  Agents    :</span> <span class="term-ok">✓ agy</span>  <span class="term-ok">✓ claude</span>  <span class="term-ok">✓ cursor-agent</span>  <span class="term-ok">✓ codex</span>  <span class="term-ok">✓ pi</span></span>
+            <div class="live-cue-log" id="live-cue-log"><span class="term-line"><span class="term-prompt">~/projects/my-web-app $</span> <span class="term-cmd">npx agentcue mcp</span></span>
+<span class="term-line"><span class="term-brand">✦ agentcue</span> daemon listening on <span class="term-bold">http://127.0.0.1:4318</span></span>
+<span class="term-line"><span class="term-dim">  MCP HTTP  :</span> http://127.0.0.1:4318/mcp</span>
+<span class="term-line"><span class="term-dim">  Clients   :</span> <span class="term-ok">✓ Claude Code</span>  <span class="term-ok">✓ Cursor</span>  <span class="term-ok">✓ Codex</span>  <span class="term-ok">✓ Antigravity</span></span>
 
-<span class="term-line term-comment" data-en="# Waiting for your first Cue…" data-zh="# 等待你的第一个 Cue…"># Waiting for your first Cue…</span>
-<span class="term-line"><span class="term-comment" data-en="# Press Cmd/Ctrl + Shift + F, click an element, add a note, and hit Cmd/Ctrl + Enter." data-zh="# 按 Cmd/Ctrl + Shift + F，点击元素，输入备注，然后按 Cmd/Ctrl + Enter 发送。"># Press Cmd/Ctrl + Shift + F, click an element, add a note, and hit Cmd/Ctrl + Enter.</span><span class="term-cursor" aria-hidden="true"></span></span></div>
+<span class="term-line term-comment" data-en="# Waiting for your first Cue (watch_cues)…" data-zh="# 等待你的第一个 Cue (watch_cues)…"># Waiting for your first Cue (watch_cues)…</span>
+<span class="term-line"><span class="term-comment" data-en="# Press Cmd/Ctrl + Shift + F, click an element, add a note, and hit Cmd/Ctrl + Enter." data-zh="# 按 Cmd/Ctrl + Shift + F，点击元素，输入备注，然后按 Cmd/Ctrl + Enter 提交。"># Press Cmd/Ctrl + Shift + F, click an element, add a note, and hit Cmd/Ctrl + Enter.</span><span class="term-cursor" aria-hidden="true"></span></span></div>
           </div>
         </div>
       </section>
@@ -265,9 +265,9 @@
             data-zh-html='<strong>选取并标注</strong> — 点击元素放置编号 Pin，为每个 Pin 输入修改说明，按 <code>Enter</code> 保存并继续选取。'
           ><strong>Pick &amp; annotate</strong> — Click elements to drop numbered Pins. Type a change note for each, press <code>Enter</code> to save and pick more.</li>
           <li
-            data-en-html='<strong>Push Cue</strong> — Press <code>S</code> or <code>Cmd/Ctrl + Enter</code> to send all Pins as a structured Cue to your Agent CLI. Code edits and HMR reload automatically.'
-            data-zh-html='<strong>发送 Cue</strong> — 按 <code>S</code> 或 <code>Cmd/Ctrl + Enter</code> 将所有 Pin 作为结构化 Cue 发送到 Agent CLI，代码自动修改并 HMR 热重载。'
-          ><strong>Push Cue</strong> — Press <code>S</code> or <code>Cmd/Ctrl + Enter</code> to send all Pins as a structured Cue to your Agent CLI. Code edits and HMR reload automatically.</li>
+            data-en-html='<strong>Submit &amp;amp; Resolve</strong> — Press <code>S</code> or <code>Cmd/Ctrl + Enter</code> to send all Pins to the shared local daemon. Your Agent consumes them via MCP (<code>watch_cues</code> / <code>list_cues</code>) or Skill, edits code, and resolves Pins live.'
+            data-zh-html='<strong>提交与解决</strong> — 按 <code>S</code> 或 <code>Cmd/Ctrl + Enter</code> 将所有 Pin 提交到本地守护服务。Agent 通过 MCP（<code>watch_cues</code> / <code>list_cues</code>）或 Skill 消费修改，并实时写回解决状态。'
+          ><strong>Submit &amp; Resolve</strong> — Press <code>S</code> or <code>Cmd/Ctrl + Enter</code> to send all Pins to the shared local daemon. Your Agent consumes them via MCP (<code>watch_cues</code> / <code>list_cues</code>) or Skill, edits code, and resolves Pins live.</li>
         </ol>
       </section>
 
@@ -293,10 +293,6 @@
               <td data-en="Send all Pins as a Cue" data-zh="将所有 Pin 作为 Cue 发送">Send all Pins as a Cue</td></tr>
             <tr><td><code>P</code></td>
               <td data-en="Pause / resume Pick Mode" data-zh="暂停/恢复 Pick 模式">Pause / resume Pick Mode</td></tr>
-            <tr><td><code>A</code> / <code>1-5</code></td>
-              <td data-en="Switch Agent Target" data-zh="切换 Agent 目标">Switch Agent Target</td></tr>
-            <tr><td><code>R</code></td>
-              <td data-en="Reset current Agent session" data-zh="重置当前 Agent 会话">Reset current Agent session</td></tr>
             <tr><td><code>C</code></td>
               <td data-en="Copy Cue as Markdown" data-zh="复制 Cue 为 Markdown">Copy Cue as Markdown</td></tr>
             <tr><td><code>X</code></td>
@@ -309,53 +305,58 @@
         </table>
       </section>
 
-      <!-- Supported Agent Targets -->
+      <!-- MCP Tools & CLI -->
       <section>
         <h2
-          data-en="Supported Agent Targets"
-          data-zh="支持的 Agent 目标"
-        >Supported Agent Targets</h2>
+          data-en="MCP Tools &amp; Agent Skill"
+          data-zh="MCP 工具与 Agent Skill"
+        >MCP Tools &amp; Agent Skill</h2>
         <table class="agent-table">
           <thead>
             <tr>
-              <th data-en="Agent Target" data-zh="Agent 目标">Agent Target</th>
+              <th data-en="MCP Tool" data-zh="MCP 工具">MCP Tool</th>
               <th data-en="CLI" data-zh="CLI 命令">CLI</th>
-              <th data-en="Auto-approve invocation" data-zh="自动批准调用方式">Auto-approve invocation</th>
+              <th data-en="Purpose" data-zh="用途">Purpose</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>Antigravity</td>
-              <td><code>agy</code></td>
-              <td><span class="posture">skip permissions</span><code>agy --dangerously-skip-permissions -p &lt;cue&gt;</code></td>
+              <td><code>list_cues</code></td>
+              <td><code>agentcue list</code></td>
+              <td>List open or filtered Cues across active browser sessions</td>
             </tr>
             <tr>
-              <td>Claude Code</td>
-              <td><code>claude</code></td>
-              <td><span class="posture">skip permissions</span><code>claude --dangerously-skip-permissions -p &lt;cue&gt;</code></td>
+              <td><code>watch_cues</code></td>
+              <td><code>agentcue watch</code></td>
+              <td>Long-poll for new Cues submitted from the browser in real time</td>
             </tr>
             <tr>
-              <td>Cursor Agent</td>
-              <td><code>cursor-agent</code></td>
-              <td><span class="posture">Run Everything</span><code>cursor-agent --force -p &lt;cue&gt;</code></td>
+              <td><code>get_cue</code></td>
+              <td><code>agentcue get &lt;id&gt;</code></td>
+              <td>Inspect full DOM selectors, computed styles, and source hints</td>
             </tr>
             <tr>
-              <td>OpenAI Codex</td>
-              <td><code>codex</code></td>
-              <td><span class="posture">bypass approvals and sandbox</span><code>codex exec --dangerously-bypass-approvals-and-sandbox &lt;cue&gt;</code></td>
+              <td><code>ack_cue</code></td>
+              <td><code>agentcue ack &lt;id&gt;</code></td>
+              <td>Acknowledge a Cue or specific Pin IDs as in progress</td>
             </tr>
             <tr>
-              <td>Pi</td>
-              <td><code>pi</code></td>
-              <td><span class="posture">trust project files</span><code>pi --approve -p -- &lt;cue&gt;</code></td>
+              <td><code>resolve_cue</code></td>
+              <td><code>agentcue resolve &lt;id&gt;</code></td>
+              <td>Mark Cues/Pins resolved with a summary and notify the browser</td>
+            </tr>
+            <tr>
+              <td><code>dismiss_cue</code></td>
+              <td><code>agentcue dismiss &lt;id&gt;</code></td>
+              <td>Dismiss Cues/Pins with an explanation shown in the browser</td>
             </tr>
           </tbody>
         </table>
         <p
           class="agent-note"
-          data-en="On Cursor, --yolo is an alias of --force (Run Everything)."
-          data-zh="在 Cursor 里，--yolo 是 --force（Run Everything）的别名。"
-        >On Cursor, --yolo is an alias of --force (Run Everything).</p>
+          data-en="Run npx agentcue init for ready-to-paste MCP configs (stdio + Streamable HTTP /mcp) and Skill installation."
+          data-zh="运行 npx agentcue init 一键生成 MCP 配置（stdio + Streamable HTTP /mcp）并安装 Skill。"
+        >Run npx agentcue init for ready-to-paste MCP configs (stdio + Streamable HTTP /mcp) and Skill installation.</p>
       </section>
 
       <!-- Footer -->

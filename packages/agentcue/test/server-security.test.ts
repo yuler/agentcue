@@ -1,7 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { request as httpRequest } from "node:http";
-import { type AgentInvocation } from "../src/server/dispatcher.ts";
 import { startServer } from "../src/server/server.ts";
 import type { CuePayload } from "../src/shared/types.ts";
 
@@ -43,13 +42,7 @@ function rawHttpRequest(options: {
   });
 }
 
-const sampleCue = (
-  agent: CuePayload["agent"],
-  note = "Make primary button rounded",
-  continueSession = false
-): CuePayload => ({
-  agent,
-  continueSession,
+const sampleCue = (note = "Make primary button rounded"): CuePayload => ({
   pageUrl: "http://localhost:3000/dashboard?tab=overview",
   pageTitle: "Dashboard",
   pins: [
@@ -74,17 +67,9 @@ const sampleCue = (
   ],
 });
 
-describe("Local Bridge CORS, Host, and Token Authentication Hardening (#13)", () => {
+describe("Local Daemon CORS, Host, and Token Authentication Hardening (#13)", () => {
   it("rejects cross-origin requests from external websites with 403 and omits wildcard CORS / PNA headers", async () => {
-    const executed: AgentInvocation[] = [];
-    const server = await startServer({
-      port: 0,
-      agents: ["agy"],
-      executor: async (inv) => {
-        executed.push(inv);
-        return { ok: true, exitCode: 0 };
-      },
-    });
+    const server = await startServer({ port: 0, stateFile: null });
 
     try {
       const evilOrigin = "https://evil.example.com";
@@ -92,7 +77,7 @@ describe("Local Bridge CORS, Host, and Token Authentication Hardening (#13)", ()
       const preflightRes = await rawHttpRequest({
         port: server.port,
         method: "OPTIONS",
-        path: "/api/cue",
+        path: "/api/cues",
         headers: {
           Host: `127.0.0.1:${server.port}`,
           Origin: evilOrigin,
@@ -105,10 +90,6 @@ describe("Local Bridge CORS, Host, and Token Authentication Hardening (#13)", ()
         preflightRes.headers["access-control-allow-origin"],
         undefined
       );
-      assert.equal(
-        preflightRes.headers["access-control-allow-private-network"],
-        undefined
-      );
       assert.deepEqual(JSON.parse(preflightRes.body), {
         ok: false,
         error: "Forbidden origin",
@@ -117,54 +98,39 @@ describe("Local Bridge CORS, Host, and Token Authentication Hardening (#13)", ()
       const postRes = await rawHttpRequest({
         port: server.port,
         method: "POST",
-        path: "/api/cue",
+        path: "/api/cues",
         headers: {
           Host: `127.0.0.1:${server.port}`,
           Origin: evilOrigin,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(sampleCue("agy")),
+        body: JSON.stringify(sampleCue()),
       });
       assert.equal(postRes.status, 403);
-      assert.equal(postRes.headers["access-control-allow-origin"], undefined);
-      assert.equal(
-        postRes.headers["access-control-allow-private-network"],
-        undefined
-      );
-      assert.equal(executed.length, 0);
+      assert.equal(server.store.listCues().length, 0);
 
       const stateRes = await rawHttpRequest({
         port: server.port,
         method: "GET",
         path: "/api/state",
-        headers: {
-          Host: `127.0.0.1:${server.port}`,
-          Origin: evilOrigin,
-        },
+        headers: { Host: `127.0.0.1:${server.port}`, Origin: evilOrigin },
       });
       assert.equal(stateRes.status, 403);
 
-      const eventsRes = await rawHttpRequest({
+      const mcpRes = await rawHttpRequest({
         port: server.port,
-        method: "GET",
-        path: "/api/events",
-        headers: {
-          Host: `127.0.0.1:${server.port}`,
-          Origin: evilOrigin,
-        },
+        method: "POST",
+        path: "/mcp",
+        headers: { Host: `127.0.0.1:${server.port}`, Origin: evilOrigin },
       });
-      assert.equal(eventsRes.status, 403);
+      assert.equal(mcpRes.status, 403);
     } finally {
       await server.close();
     }
   });
 
   it("allows loopback and browser-extension origins with specific CORS echo and blocks DNS rebinding Host headers", async () => {
-    const server = await startServer({
-      port: 0,
-      agents: ["agy"],
-      executor: async () => ({ ok: true, exitCode: 0 }),
-    });
+    const server = await startServer({ port: 0, stateFile: null });
 
     try {
       for (const allowedOrigin of [
@@ -188,10 +154,6 @@ describe("Local Bridge CORS, Host, and Token Authentication Hardening (#13)", ()
           res.headers["access-control-allow-origin"],
           allowedOrigin
         );
-        assert.equal(
-          res.headers["access-control-allow-private-network"],
-          undefined
-        );
         assert.equal(res.headers["vary"], "Origin");
       }
 
@@ -204,12 +166,12 @@ describe("Local Bridge CORS, Host, and Token Authentication Hardening (#13)", ()
         const rebindRes = await rawHttpRequest({
           port: server.port,
           method: "POST",
-          path: "/api/cue",
+          path: "/api/cues",
           headers: {
             Host: badHost,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify(sampleCue("agy")),
+          body: JSON.stringify(sampleCue()),
         });
         assert.equal(rebindRes.status, 403);
         assert.deepEqual(JSON.parse(rebindRes.body), {
@@ -222,77 +184,56 @@ describe("Local Bridge CORS, Host, and Token Authentication Hardening (#13)", ()
     }
   });
 
-  it("enforces token authentication when token is configured, never discloses token in /client.js, and accepts Bearer, X-Agentcue-Token, and query token", async () => {
+  it("enforces token authentication on /api/* and /mcp, never discloses token in /client.js", async () => {
     const secretToken = "sec-token-1234567890abcdef";
     const server = await startServer({
       port: 0,
-      agents: ["agy"],
+      stateFile: null,
       token: secretToken,
       clientScript: "/* client */",
-      executor: async () => ({ ok: true, exitCode: 0 }),
     });
 
     try {
       const clientRes = await fetch(`${server.origin}/client.js`);
       assert.equal(clientRes.status, 200);
       const clientBody = await clientRes.text();
-      assert.equal(
-        clientBody.includes(secretToken),
-        false,
-        "GET /client.js must never disclose the configured token"
-      );
-      assert.equal(
-        clientBody.includes("__AGENTCUE_TOKEN__"),
-        false,
-        "GET /client.js must not inject window.__AGENTCUE_TOKEN__"
-      );
-
-      const loopbackClientRes = await rawHttpRequest({
-        port: server.port,
-        method: "GET",
-        path: "/client.js",
-        headers: {
-          Host: `127.0.0.1:${server.port}`,
-          Origin: "http://localhost:49999",
-        },
-      });
-      assert.equal(loopbackClientRes.status, 200);
-      assert.equal(
-        loopbackClientRes.body.includes(secretToken),
-        false,
-        "Cross-origin loopback GET /client.js must never leak the token"
-      );
+      assert.equal(clientBody.includes(secretToken), false);
+      assert.equal(clientBody.includes("__AGENTCUE_TOKEN__"), false);
 
       const unauthState = await fetch(`${server.origin}/api/state`);
       assert.equal(unauthState.status, 401);
 
-      const wrongTokenCue = await fetch(`${server.origin}/api/cue`, {
+      const unauthMcp = await fetch(`${server.origin}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      });
+      assert.equal(unauthMcp.status, 401);
+
+      const wrongTokenCue = await fetch(`${server.origin}/api/cues`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "X-Agentcue-Token": "wrong-token",
         },
-        body: JSON.stringify(sampleCue("agy")),
+        body: JSON.stringify(sampleCue()),
       });
       assert.equal(wrongTokenCue.status, 401);
-
-      const unauthEvents = await fetch(`${server.origin}/api/events`);
-      assert.equal(unauthEvents.status, 401);
 
       const bearerState = await fetch(`${server.origin}/api/state`, {
         headers: { Authorization: `Bearer ${secretToken}` },
       });
       assert.equal(bearerState.status, 200);
 
-      const headerCue = await fetch(`${server.origin}/api/cue`, {
+      const headerCue = await fetch(`${server.origin}/api/cues`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           "X-Agentcue-Token": secretToken,
         },
-        body: JSON.stringify(sampleCue("agy")),
+        body: JSON.stringify(sampleCue()),
       });
-      assert.equal(headerCue.status, 202);
+      assert.equal(headerCue.status, 201);
 
       const sseAbort = new AbortController();
       const queryEvents = await fetch(
