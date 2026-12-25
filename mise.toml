@@ -25,7 +25,7 @@ depends = ["build", "test"]
 
 [tasks.clean]
 description = "Remove build artifacts across workspaces"
-run = "rm -rf packages/*/dist apps/*/dist examples/*/dist"
+depends = ["*:clean"]
 
 # ─── Core: cli ───────────────────────────────────────────────────────────────
 
@@ -51,6 +51,11 @@ description = "Run agentcue unit and server integration tests"
 depends = ["cli:build"]
 run = "bun test packages/agentcue"
 
+[tasks."cli:clean"]
+description = "Remove agentcue build artifacts"
+dir = "packages/agentcue"
+run = "rm -rf dist"
+
 # ─── Core: extension ─────────────────────────────────────────────────────────
 
 [tasks."extension:build"]
@@ -69,6 +74,17 @@ description = "Run @agentcue/extension protocol, security boundary, and build te
 depends = ["extension:build"]
 run = "bun test packages/extension"
 
+[tasks."extension:install"]
+description = "Build and install local @agentcue/extension to ~/.local/share/agentcue/extension"
+depends = ["extension:build"]
+dir = "packages/extension"
+run = "bun scripts/install.mjs --local"
+
+[tasks."extension:clean"]
+description = "Remove @agentcue/extension build artifacts"
+dir = "packages/extension"
+run = "rm -rf dist"
+
 # ─── Core: web ───────────────────────────────────────────────────────────────
 
 [tasks."web:build"]
@@ -83,6 +99,11 @@ depends = ["web:build"]
 dir = "apps/web"
 run = "bun scripts/serve.mjs --watch"
 
+[tasks."web:clean"]
+description = "Remove @agentcue/web build artifacts"
+dir = "apps/web"
+run = "rm -rf dist"
+
 # ─── Examples ────────────────────────────────────────────────────────────────
 
 [tasks."example:dev"]
@@ -95,3 +116,7 @@ description = "Typecheck and build playground examples"
 depends = ["cli:build"]
 dir = "examples/vite-react"
 run = "bunx tsc --noEmit && bunx vite build"
+
+[tasks."example:clean"]
+description = "Remove playground examples build artifacts"
+run = "rm -rf examples/*/dist"
