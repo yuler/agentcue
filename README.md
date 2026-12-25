@@ -42,7 +42,7 @@ Run `npx agentcue init` to print ready-to-paste MCP configs, or add the stdio MC
 
 - **Claude Code**: `claude mcp add agentcue -- npx -y agentcue mcp`
 - **Streamable HTTP MCP**: `http://127.0.0.1:4318/mcp` (when the daemon is running)
-- **Agent Skill**: `npx agentcue skill --install` writes `.agents/skills/agentcue/SKILL.md` for agents that prefer CLI/Skill workflows.
+- **Agent Skill**: `npx agentcue skill --install` writes `~/.agents/skills/agentcue/SKILL.md` globally (pass `--local` for the current repo) for agents that prefer CLI/Skill workflows.
 
 `agentcue mcp` automatically starts or reuses the shared background daemon on `:4318`.
 
