@@ -1,62 +1,14 @@
+// Status view formatting lives in ./feedback.ts
 import { CHANNEL_PICKER_CSS } from "./channel-picker.ts";
 import { OVERLAY_CSS } from "./styles.ts";
 import { TOOLBAR_POSITION_CSS } from "./toolbar-position.ts";
 import { extractPinContext, type FrameworkHints } from "./extract.ts";
 import type {
   CuePayload,
-  DaemonState,
   PinContext,
   StoredCue,
   StoredPin,
 } from "../shared/types.ts";
-
-export interface StatusView {
-  dotClass: string;
-  label: string;
-  statusTip: string;
-  compactText: string;
-}
-
-export function computeStatusView(
-  connected: boolean,
-  serverState: DaemonState | null,
-  offlineQueueCount: number
-): StatusView {
-  if (!connected) {
-    const queued = offlineQueueCount > 0 ? ` · ${offlineQueueCount} queued` : "";
-    return {
-      dotClass: "status-dot offline",
-      label: offlineQueueCount > 0 ? `Solo (${offlineQueueCount})` : "Solo",
-      statusTip: `Daemon offline${queued} · Copy or queue locally`,
-      compactText: offlineQueueCount > 0 ? `${offlineQueueCount} queued` : "",
-    };
-  }
-  const ack = serverState?.acknowledgedCount ?? 0;
-  const pending = serverState?.pendingCount ?? 0;
-  if (ack > 0) {
-    const extra = pending > 0 ? ` +${pending}` : "";
-    return {
-      dotClass: "status-dot running",
-      label: `Working (${ack}${extra})`,
-      statusTip: `${ack} Cue(s) in progress${pending > 0 ? `, ${pending} pending` : ""}`,
-      compactText: `Working…`,
-    };
-  }
-  if (pending > 0) {
-    return {
-      dotClass: "status-dot",
-      label: `${pending} pending`,
-      statusTip: `${pending} Cue(s) waiting for Agent (MCP / Skill)`,
-      compactText: `${pending} pending`,
-    };
-  }
-  return {
-    dotClass: "status-dot",
-    label: "Ready",
-    statusTip: "Connected to local agentcue daemon (MCP / Skill ready)",
-    compactText: "",
-  };
-}
 
 export interface ActivePin {
   id: string;
@@ -71,9 +23,13 @@ export function createPinFromPoint(
   clientX: number,
   clientY: number,
   host: Element,
-  resolveFrameworkHints?: (el: Element) => FrameworkHints | undefined
+  resolveFrameworkHints?: (el: Element) => FrameworkHints | undefined,
+  overrideEl?: Element | null
 ): ActivePin | null {
-  const raw = document.elementFromPoint(clientX, clientY);
+  const raw =
+    overrideEl && overrideEl !== host
+      ? overrideEl
+      : document.elementFromPoint(clientX, clientY);
   const target = raw === document.documentElement ? document.body || raw : raw;
   if (!target || target === host) return null;
   const rect = target.getBoundingClientRect();

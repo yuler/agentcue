@@ -1,0 +1,108 @@
+export interface HoverNavController {
+  getCurrent: () => Element | null;
+  setFromPointer: (el: Element | null) => Element | null;
+  stepParent: () => Element | null;
+  stepChild: () => Element | null;
+  reset: () => void;
+}
+
+function isSelectableElement(el: Element | null, host: Element): el is Element {
+  if (!el || el === host) return false;
+  if (typeof document !== "undefined" && el === document.documentElement) {
+    return false;
+  }
+  return true;
+}
+
+function findFirstVisibleChild(parent: Element, host: Element): Element | null {
+  for (let i = 0; i < parent.children.length; i++) {
+    const child = parent.children[i];
+    if (!isSelectableElement(child, host)) continue;
+    const rect =
+      typeof child.getBoundingClientRect === "function"
+        ? child.getBoundingClientRect()
+        : { width: 1, height: 1 };
+    if (rect.width > 0 && rect.height > 0) {
+      return child;
+    }
+  }
+  return null;
+}
+
+export function createHoverNav(host: Element): HoverNavController {
+  let pointerEl: Element | null = null;
+  let current: Element | null = null;
+  let childStack: Element[] = [];
+
+  return {
+    getCurrent: () => current,
+
+    setFromPointer(el) {
+      if (!isSelectableElement(el, host)) {
+        pointerEl = null;
+        current = null;
+        childStack = [];
+        return null;
+      }
+      if (el !== pointerEl) {
+        pointerEl = el;
+        current = el;
+        childStack = [];
+      }
+      return current;
+    },
+
+    stepParent() {
+      if (!current) return null;
+      const parent = current.parentElement;
+      if (!isSelectableElement(parent, host)) return null;
+      childStack.push(current);
+      current = parent;
+      return current;
+    },
+
+    stepChild() {
+      if (!current) return null;
+      while (childStack.length > 0) {
+        const next = childStack.pop()!;
+        if (
+          isSelectableElement(next, host) &&
+          (next.isConnected === undefined || next.isConnected)
+        ) {
+          current = next;
+          return current;
+        }
+      }
+      const firstChild = findFirstVisibleChild(current, host);
+      if (!firstChild) return null;
+      current = firstChild;
+      return current;
+    },
+
+    reset() {
+      pointerEl = null;
+      current = null;
+      childStack = [];
+    },
+  };
+}
+
+export function handleHoverWheelEvent(
+  e: WheelEvent,
+  hoverNav: HoverNavController,
+  canStep: () => boolean,
+  onSelect: (el: Element) => void
+): boolean {
+  if (!e.altKey || !canStep() || !hoverNav.getCurrent()) return false;
+  const next =
+    e.deltaY < 0
+      ? hoverNav.stepParent()
+      : e.deltaY > 0
+        ? hoverNav.stepChild()
+        : null;
+  if (!next) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  onSelect(next);
+  return true;
+}
