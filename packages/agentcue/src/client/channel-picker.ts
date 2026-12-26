@@ -95,6 +95,14 @@ export const CHANNEL_PICKER_CSS = `
 .channel-menu.open {
   display: flex;
 }
+.capsule-wrap.anchor-left .channel-menu {
+  left: 0;
+  right: auto;
+}
+.capsule-wrap.menu-below .channel-menu {
+  bottom: auto;
+  top: calc(100% + 10px);
+}
 .channel-menu-title {
   font-size: 10px;
   font-weight: 600;
