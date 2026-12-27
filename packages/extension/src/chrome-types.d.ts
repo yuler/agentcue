@@ -1,6 +1,7 @@
 declare namespace chrome {
   namespace runtime {
     const id: string | undefined;
+    const lastError: { message?: string } | undefined;
 
     interface MessageSender {
       id?: string;

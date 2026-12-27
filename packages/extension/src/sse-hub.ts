@@ -217,6 +217,7 @@ export function createSharedSseHub(
       const wasEmpty = ports.size === 0;
       ports.add(port);
       port.onDisconnect.addListener(() => {
+        void chrome.runtime?.lastError;
         ports.delete(port);
         if (ports.size === 0) invalidateConnectAttempts();
       });

@@ -31,7 +31,7 @@ declare global {
   }
 }
 
-function createExtensionBridgeTransport(): BridgeTransport {
+export function createExtensionBridgeTransport(): BridgeTransport {
   return {
     sendCue(payload): Promise<CueDispatchResult> {
       return chrome.runtime
@@ -92,6 +92,7 @@ function createExtensionBridgeTransport(): BridgeTransport {
     subscribeEvents(handlers: BridgeTransportHandlers): () => void {
       let port: chrome.runtime.Port | null = null;
       let active = true;
+      let suspended = false;
       let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
       const clearReconnectTimer = () => {
@@ -103,15 +104,26 @@ function createExtensionBridgeTransport(): BridgeTransport {
 
       const scheduleReconnect = () => {
         clearReconnectTimer();
-        if (!active) return;
+        if (!active || suspended) return;
         reconnectTimer = setTimeout(() => {
           reconnectTimer = null;
-          if (active && !port) connect();
+          if (active && !suspended && !port) connect();
         }, 2500);
       };
 
+      const disconnectPort = () => {
+        const current = port;
+        port = null;
+        if (!current) return;
+        try {
+          current.disconnect();
+        } catch {
+          // ignore disconnect errors
+        }
+      };
+
       const connect = () => {
-        if (!active || port) return;
+        if (!active || suspended || port) return;
         try {
           const nextPort = chrome.runtime.connect({ name: SSE_PORT_NAME });
           port = nextPort;
@@ -129,30 +141,49 @@ function createExtensionBridgeTransport(): BridgeTransport {
           });
 
           nextPort.onDisconnect.addListener(() => {
-            if (port === nextPort) port = null;
+            void chrome.runtime?.lastError;
+            if (port !== nextPort) return;
+            port = null;
+            if (!active || suspended) return;
             handlers.onError();
             scheduleReconnect();
           });
         } catch {
           port = null;
+          if (!active || suspended) return;
           handlers.onError();
           scheduleReconnect();
         }
       };
 
+      const handlePageHide = () => {
+        suspended = true;
+        clearReconnectTimer();
+        disconnectPort();
+      };
+
+      const handlePageShow = () => {
+        if (!suspended) return;
+        suspended = false;
+        if (active && !port) connect();
+      };
+
+      if (typeof window !== "undefined") {
+        window.addEventListener("pagehide", handlePageHide);
+        window.addEventListener("pageshow", handlePageShow);
+      }
+
       connect();
 
       return () => {
         active = false;
+        suspended = false;
         clearReconnectTimer();
-        if (port) {
-          try {
-            port.disconnect();
-          } catch {
-            // ignore disconnect errors
-          }
-          port = null;
+        if (typeof window !== "undefined") {
+          window.removeEventListener("pagehide", handlePageHide);
+          window.removeEventListener("pageshow", handlePageShow);
         }
+        disconnectPort();
       };
     },
   };
