@@ -5,6 +5,7 @@ import {
   STORAGE_SETTINGS_KEY,
 } from "../src/protocol.ts";
 import { createSharedSseHub } from "../src/background.ts";
+import { createExtensionBridgeTransport } from "../src/content.ts";
 
 type StorageListener = (
   changes: Record<string, { oldValue?: unknown; newValue?: unknown }>,
@@ -240,6 +241,139 @@ describe("@agentcue/extension shared SSE hub lifecycle", () => {
       assert.equal(mocks.liveUpstreams().length, 0);
     } finally {
       mocks.restore();
+    }
+  });
+
+  it("consumes chrome.runtime.lastError when a port disconnects due to bfcache", async () => {
+    const mocks = installDeferredHubMocks();
+    let lastErrorReads = 0;
+    const chromeObj = (globalThis as Record<string, unknown>).chrome as Record<
+      string,
+      unknown
+    >;
+    chromeObj.runtime = {
+      get lastError() {
+        lastErrorReads += 1;
+        return {
+          message:
+            "The page keeping the extension port is moved into back/forward cache, so the message channel is closed.",
+        };
+      },
+    };
+
+    try {
+      const hub = createSharedSseHub();
+      const port = createMockPort();
+      hub.attach(port as unknown as chrome.runtime.Port);
+      await mocks.resolvePendingGets();
+
+      port.disconnect();
+      await flush();
+
+      assert.equal(lastErrorReads, 1);
+      assert.equal(mocks.liveUpstreams().length, 0);
+    } finally {
+      mocks.restore();
+    }
+  });
+});
+
+describe("@agentcue/extension content SSE transport bfcache lifecycle", () => {
+  it("silently disconnects on pagehide, reconnects on pageshow, and consumes runtime.lastError", () => {
+    const prevChrome = (globalThis as Record<string, unknown>).chrome;
+    const prevWindow = (globalThis as Record<string, unknown>).window;
+
+    const windowListeners = new Map<string, Set<() => void>>();
+    const mockWindow = {
+      addEventListener(type: string, fn: () => void) {
+        if (!windowListeners.has(type)) windowListeners.set(type, new Set());
+        windowListeners.get(type)!.add(fn);
+      },
+      removeEventListener(type: string, fn: () => void) {
+        windowListeners.get(type)?.delete(fn);
+      },
+      dispatch(type: string) {
+        for (const fn of [...(windowListeners.get(type) ?? [])]) fn();
+      },
+    };
+
+    let lastErrorReads = 0;
+    const createdPorts: Array<{
+      disconnected: boolean;
+      triggerRemoteDisconnect: () => void;
+    }> = [];
+
+    (globalThis as Record<string, unknown>).window = mockWindow;
+    (globalThis as Record<string, unknown>).chrome = {
+      runtime: {
+        get lastError() {
+          lastErrorReads += 1;
+          return {
+            message:
+              "The page keeping the extension port is moved into back/forward cache, so the message channel is closed.",
+          };
+        },
+        connect() {
+          const disconnectListeners: Array<() => void> = [];
+          const record = {
+            disconnected: false,
+            triggerRemoteDisconnect: () => {
+              for (const fn of [...disconnectListeners]) fn();
+            },
+          };
+          createdPorts.push(record);
+          return {
+            name: "agentcue-sse",
+            postMessage: () => {},
+            disconnect: () => {
+              record.disconnected = true;
+            },
+            onMessage: { addListener: () => {} },
+            onDisconnect: {
+              addListener: (fn: () => void) => disconnectListeners.push(fn),
+            },
+          };
+        },
+      },
+    };
+
+    try {
+      const transport = createExtensionBridgeTransport();
+      let errorCalls = 0;
+      const unsubscribe = transport.subscribeEvents({
+        onOpen: () => {},
+        onEvent: () => {},
+        onError: () => {
+          errorCalls += 1;
+        },
+      });
+
+      assert.equal(createdPorts.length, 1);
+
+      // Entering bfcache: proactively disconnects without flashing error state
+      mockWindow.dispatch("pagehide");
+      assert.equal(createdPorts[0].disconnected, true);
+      assert.equal(errorCalls, 0);
+
+      // Restoring from bfcache: immediately reconnects
+      mockWindow.dispatch("pageshow");
+      assert.equal(createdPorts.length, 2);
+
+      // Remote disconnect (e.g. bfcache race or SW sleep): reads lastError and reports error
+      createdPorts[1].triggerRemoteDisconnect();
+      assert.equal(lastErrorReads, 1);
+      assert.equal(errorCalls, 1);
+
+      // Cleanup removes pagehide/pageshow listeners
+      unsubscribe();
+      mockWindow.dispatch("pagehide");
+      mockWindow.dispatch("pageshow");
+      assert.equal(createdPorts.length, 2);
+      assert.equal(windowListeners.get("pagehide")?.size ?? 0, 0);
+      assert.equal(windowListeners.get("pageshow")?.size ?? 0, 0);
+    } finally {
+      (globalThis as Record<string, unknown>).chrome = prevChrome;
+      (globalThis as Record<string, unknown>).window = prevWindow;
     }
   });
 });
