@@ -52,7 +52,7 @@ Run `npx agentcue init` to print ready-to-paste MCP configs, or add the stdio MC
 
 Use the Manifest V3 browser extension (`packages/extension`) on any page without installing any Vite or project plugin:
 
-1. Download and unzip [`agentcue-extension.zip`](https://github.com/yuler/agentcue/releases/latest/download/agentcue-extension.zip) (or build locally with `mise run extension:build`).
+1. Download and unzip [`agentcue-extension.zip`](https://github.com/yuler/agentcue/releases/latest/download/agentcue-extension.zip) (or install via `mise run extension:install:prod` to `~/.local/share/agentcue/extension`; for local development, `mise run extension:install` installs a side-by-side `agentcue (Dev)` build to `~/.local/share/agentcue/extension-dev`).
 2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the unzipped folder.
 3. The extension auto-connects to `http://localhost:4318` for live bidirectional status and background completion notifications. When the daemon is offline, it seamlessly works in **Solo mode** — queue Cues locally in `chrome.storage.local` (or Copy Markdown) and sync once the daemon starts.
 

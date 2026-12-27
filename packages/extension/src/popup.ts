@@ -36,14 +36,16 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 shortcutKbd.textContent = isMac ? "⌘⇧F" : "Ctrl+Shift+F";
 
 const manifest = chrome.runtime.getManifest?.();
-const isLocalBuild = Boolean(
-  manifest?.short_name?.includes("(local)") ||
+const isDevBuild = Boolean(
+  manifest?.short_name?.includes("(Dev)") ||
+    manifest?.short_name?.includes("(local)") ||
+    manifest?.version_name?.includes("dev") ||
     manifest?.version_name?.includes("local")
 );
-brandName.textContent = isLocalBuild ? "agentcue(local)" : "agentcue";
+brandName.textContent = isDevBuild ? "agentcue (Dev)" : "agentcue";
 if (manifest?.version) {
   envBadge.textContent = `v${manifest.version}`;
-  envBadge.classList.toggle("local", isLocalBuild);
+  envBadge.classList.toggle("local", isDevBuild);
   envBadge.hidden = false;
 }
 

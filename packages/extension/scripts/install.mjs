@@ -21,12 +21,13 @@ const DEFAULT_PRODUCTION_ZIP_URLS = [
   "https://agentcue.yuler.dev/agentcue-extension.zip",
 ];
 
-function resolveInstallDir() {
+function resolveInstallDir(mode) {
   if (process.env.AGENTCUE_EXTENSION_INSTALL_DIR) {
     return resolve(process.env.AGENTCUE_EXTENSION_INSTALL_DIR);
   }
   const xdgData = process.env.XDG_DATA_HOME || join(homedir(), ".local", "share");
-  return join(xdgData, "agentcue", "extension");
+  const leafDir = mode === "--local" ? "extension-dev" : "extension";
+  return join(xdgData, "agentcue", leafDir);
 }
 
 function extractZipToDir(zipBuf, destDir) {
@@ -118,12 +119,12 @@ function readManifestVersion(dir) {
   return manifest.version || "unknown";
 }
 
-function applyLocalBranding(targetDir) {
+function applyDevBranding(targetDir) {
   const manifestPath = join(targetDir, "manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
-  manifest.name = "agentcue(local)";
-  manifest.short_name = "agentcue(local)";
-  manifest.version_name = `${manifest.version} (local)`;
+  manifest.name = "agentcue (Dev)";
+  manifest.short_name = "agentcue (Dev)";
+  manifest.version_name = `${manifest.version} (dev)`;
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf-8");
 
   if (existsSync(localIconsDir)) {
@@ -139,8 +140,8 @@ function applyLocalBranding(targetDir) {
 async function installLocal(targetDir) {
   const version = readManifestVersion(distDir);
   syncDirInPlace(distDir, targetDir);
-  applyLocalBranding(targetDir);
-  console.log(`Installed agentcue extension (local v${version}) → ${targetDir}`);
+  applyDevBranding(targetDir);
+  console.log(`Installed agentcue (Dev) extension (v${version}) → ${targetDir}`);
   console.log("Reload the unpacked extension in chrome://extensions to apply changes.");
 }
 
@@ -184,12 +185,11 @@ async function installProduction(targetDir) {
 }
 
 const mode = process.argv[2];
-const targetDir = resolveInstallDir();
 
 if (mode === "--local") {
-  await installLocal(targetDir);
+  await installLocal(resolveInstallDir(mode));
 } else if (mode === "--production") {
-  await installProduction(targetDir);
+  await installProduction(resolveInstallDir(mode));
 } else {
   console.error("Usage: bun scripts/install.mjs <--local|--production>");
   process.exit(1);
