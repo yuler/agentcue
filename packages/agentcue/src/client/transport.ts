@@ -1,4 +1,9 @@
-import type { CuePayload, ServerEvent, StoredCue } from "../shared/types.ts";
+import type {
+  CuePayload,
+  DaemonState,
+  ServerEvent,
+  StoredCue,
+} from "../shared/types.ts";
 import type { FrameworkHints } from "./extract.ts";
 
 export interface CueDispatchResult {
@@ -141,4 +146,93 @@ export function createHttpBridgeTransport(
       return () => es.close();
     },
   };
+}
+
+export interface ServerStateSnapshot {
+  serverState: DaemonState | null;
+  submittedCues: StoredCue[];
+}
+
+export function upsertSubmittedCue(
+  cues: StoredCue[],
+  cue: StoredCue
+): StoredCue[] {
+  const idx = cues.findIndex((c) => c.id === cue.id);
+  if (idx === -1) return [...cues, cue];
+  const next = cues.slice();
+  next[idx] = cue;
+  return next;
+}
+
+export function applyServerEvent(
+  snapshot: ServerStateSnapshot,
+  event: ServerEvent
+): {
+  snapshot: ServerStateSnapshot;
+  pinsChanged: boolean;
+  statusChanged: boolean;
+  resolvedSummary?: string;
+} {
+  if (event.type === "state") {
+    return {
+      snapshot: {
+        serverState: event.state,
+        submittedCues: Array.isArray(event.state.cues) ? event.state.cues : [],
+      },
+      pinsChanged: true,
+      statusChanged: true,
+    };
+  }
+  if (event.type === "cue:created") {
+    return {
+      snapshot: {
+        ...snapshot,
+        submittedCues: upsertSubmittedCue(snapshot.submittedCues, event.cue),
+      },
+      pinsChanged: true,
+      statusChanged: false,
+    };
+  }
+  if (event.type === "cue:updated") {
+    return {
+      snapshot: {
+        ...snapshot,
+        submittedCues: upsertSubmittedCue(snapshot.submittedCues, event.cue),
+      },
+      pinsChanged: true,
+      statusChanged: false,
+      ...(event.cue.status === "resolved"
+        ? {
+            resolvedSummary: event.cue.summary
+              ? `Resolved ✓ · ${event.cue.summary}`
+              : "Cue resolved ✓",
+          }
+        : {}),
+    };
+  }
+  if (event.type === "cue:deleted") {
+    return {
+      snapshot: {
+        ...snapshot,
+        submittedCues: snapshot.submittedCues.filter(
+          (c) => c.id !== event.cueId
+        ),
+      },
+      pinsChanged: true,
+      statusChanged: false,
+    };
+  }
+  if (event.type === "watchers:updated") {
+    return {
+      snapshot: {
+        ...snapshot,
+        serverState: snapshot.serverState
+          ? { ...snapshot.serverState, watchers: event.watchers }
+          : null,
+      },
+      pinsChanged: false,
+      statusChanged: true,
+    };
+  }
+  return { snapshot, pinsChanged: false, statusChanged: false };
 }

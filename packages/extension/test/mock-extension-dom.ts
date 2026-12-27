@@ -24,7 +24,7 @@ export interface MockEvent {
   type: string; target: unknown; bubbles: boolean; isTrusted: boolean;
   detail?: unknown; key?: string; code?: string;
   metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean;
-  clientX?: number; clientY?: number; defaultPrevented: boolean;
+  clientX?: number; clientY?: number; defaultPrevented: boolean; propagationStopped?: boolean;
   preventDefault: () => void; stopPropagation: () => void; stopImmediatePropagation: () => void;
   composedPath: () => unknown[];
 }
@@ -34,9 +34,11 @@ export function makeEvent(type: string, opts: Partial<MockEvent> & { path?: unkn
     type, target: opts.target ?? null, bubbles: opts.bubbles ?? false, isTrusted: opts.isTrusted ?? false,
     detail: opts.detail, key: opts.key, code: opts.code,
     metaKey: opts.metaKey ?? false, ctrlKey: opts.ctrlKey ?? false, shiftKey: opts.shiftKey ?? false, altKey: opts.altKey ?? false,
-    clientX: opts.clientX ?? 0, clientY: opts.clientY ?? 0, defaultPrevented: false,
+    clientX: opts.clientX ?? 0, clientY: opts.clientY ?? 0, defaultPrevented: false, propagationStopped: false,
     preventDefault() { evt.defaultPrevented = true; },
-    stopPropagation() {}, stopImmediatePropagation() {}, composedPath: () => opts.path ?? [evt.target],
+    stopPropagation() { evt.propagationStopped = true; },
+    stopImmediatePropagation() { evt.propagationStopped = true; },
+    composedPath: () => opts.path ?? [evt.target],
   };
   return evt;
 }
@@ -240,12 +242,14 @@ export async function createExtensionHarness(options: { tabUrl: string; bridgeOn
   const stateRequests: Array<{ url: string; headers?: HeadersInit }> = [];
   const iconUpdates: Array<{ tabId?: number; path: Record<string, string> }> = [];
   const badgeUpdates: Array<{ tabId?: number; text: string }> = [];
+  const copiedTexts: string[] = [];
 
   const prevGlobals = {
     window: globalThis.window, document: globalThis.document,
     chrome: (globalThis as Record<string, unknown>).chrome, fetch: globalThis.fetch,
     Event: globalThis.Event, CustomEvent: globalThis.CustomEvent,
     requestAnimationFrame: globalThis.requestAnimationFrame,
+    navigator: globalThis.navigator,
   };
 
   let registeringTarget: "bg" | "content" = "bg";
@@ -350,6 +354,14 @@ export async function createExtensionHarness(options: { tabUrl: string; bridgeOn
 
   Object.assign(globalThis, {
     window: win, document: doc, chrome: mockChrome,
+    navigator: {
+      platform: "MacIntel",
+      clipboard: {
+        writeText: async (text: string) => {
+          copiedTexts.push(text);
+        },
+      },
+    },
     requestAnimationFrame: (cb: () => void) => { cb(); return 0; },
     Event: class MockEventCtor {
       type: string; bubbles: boolean; isTrusted = false; defaultPrevented = false; target: unknown = null;
@@ -423,7 +435,7 @@ export async function createExtensionHarness(options: { tabUrl: string; bridgeOn
   initBackground();
 
   return {
-    win, doc, targetButton, mockChrome, postedCues, stateRequests, injectedFiles, iconUpdates, badgeUpdates,
+    win, doc, targetButton, mockChrome, postedCues, stateRequests, injectedFiles, iconUpdates, badgeUpdates, copiedTexts,
     setBridgeOnline: (next: boolean) => { bridgeOnline = next; },
     getActivePort: () => activeContentPort,
     triggerContentLoad: async () => { registeringTarget = "content"; initContentBridge(); await new Promise((r) => setTimeout(r, 15)); },

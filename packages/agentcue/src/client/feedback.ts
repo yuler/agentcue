@@ -1,3 +1,53 @@
+import type { DaemonState } from "../shared/types.ts";
+
+export interface StatusView {
+  dotClass: string;
+  label: string;
+  statusTip: string;
+  compactText: string;
+}
+
+export function computeStatusView(
+  connected: boolean,
+  serverState: DaemonState | null,
+  offlineQueueCount: number
+): StatusView {
+  if (!connected) {
+    const queued = offlineQueueCount > 0 ? ` · ${offlineQueueCount} queued` : "";
+    return {
+      dotClass: "status-dot offline",
+      label: offlineQueueCount > 0 ? `Solo (${offlineQueueCount})` : "Solo",
+      statusTip: `Daemon offline${queued} · Copy Markdown (C)`,
+      compactText: offlineQueueCount > 0 ? `${offlineQueueCount} queued` : "",
+    };
+  }
+  const ack = serverState?.acknowledgedCount ?? 0;
+  const pending = serverState?.pendingCount ?? 0;
+  if (ack > 0) {
+    const extra = pending > 0 ? ` +${pending}` : "";
+    return {
+      dotClass: "status-dot running",
+      label: `Working (${ack}${extra})`,
+      statusTip: `${ack} Cue(s) in progress${pending > 0 ? `, ${pending} pending` : ""}`,
+      compactText: `Working…`,
+    };
+  }
+  if (pending > 0) {
+    return {
+      dotClass: "status-dot",
+      label: `${pending} pending`,
+      statusTip: `${pending} Cue(s) waiting for Agent (MCP / Skill)`,
+      compactText: `${pending} pending`,
+    };
+  }
+  return {
+    dotClass: "status-dot",
+    label: "Ready",
+    statusTip: "Connected to local agentcue daemon (MCP / Skill ready)",
+    compactText: "",
+  };
+}
+
 export interface FeedbackElements {
   copyBtn: HTMLButtonElement;
   sendBtn: HTMLButtonElement;
@@ -8,7 +58,7 @@ export interface FeedbackElements {
 }
 
 export interface OverlayFeedbackController {
-  flashCopied: () => void;
+  flashCopied: (tip?: string, defaultTip?: string) => void;
   setSendFeedback: (kind: "sent" | "error", tip: string, ms: number) => void;
   setSendTip: (tip: string) => void;
   clearSendFeedback: () => void;
@@ -46,14 +96,14 @@ export function createOverlayFeedback(
   };
 
   return {
-    flashCopied() {
+    flashCopied(tip = "Copied ✓", defaultTip = "Copy Markdown · C") {
       if (copyTimer) clearTimeout(copyTimer);
       el.copyBtn.classList.add("copied");
-      el.copyBtn.setAttribute("data-tip", "Copied ✓");
+      el.copyBtn.setAttribute("data-tip", tip);
       copyTimer = setTimeout(() => {
         copyTimer = null;
         el.copyBtn.classList.remove("copied");
-        el.copyBtn.setAttribute("data-tip", "Copy Markdown · C");
+        el.copyBtn.setAttribute("data-tip", defaultTip);
       }, 1600);
     },
 

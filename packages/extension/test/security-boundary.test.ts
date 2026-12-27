@@ -2,7 +2,10 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { CuePayload } from "../../agentcue/src/shared/types.ts";
-import { HINT_RESPONSE_EVENT } from "../src/protocol.ts";
+import {
+  HINT_RESPONSE_EVENT,
+  STORAGE_OFFLINE_QUEUE_KEY,
+} from "../src/protocol.ts";
 import { createExtensionHarness, makeEvent } from "./mock-extension-dom.ts";
 
 const forgedCuePayload: CuePayload = {
@@ -195,20 +198,54 @@ describe("@agentcue/extension P1 security boundary, solo queue & UX lifecycle", 
     }
   });
 
-  it("queues Cues in solo offline mode, syncs when daemon connects, and reflects live cue:updated resolution", async () => {
+  it("copies Markdown and clears pins in Solo mode, isolates textbox keys, syncs pre-queued offline Cues, and reflects live cue:updated resolution", async () => {
     const h = await createExtensionHarness({
       tabUrl: "http://localhost:5173/pricing",
       bridgeOnline: false,
     });
 
     try {
+      // Seed a pre-existing offline queue item to verify Sync still works on reconnect
+      await h.mockChrome.storage.local.set({
+        [STORAGE_OFFLINE_QUEUE_KEY]: [
+          {
+            id: "queued-1",
+            createdAt: Date.now(),
+            payload: {
+              pageUrl: "http://localhost:5173/pricing",
+              pageTitle: "Pricing",
+              pins: [
+                {
+                  index: 1,
+                  note: "Make the Upgrade CTA pill rounded-full",
+                  context: {
+                    tagName: "button",
+                    selector: "#cta-btn",
+                    breadcrumb: "body > button#cta-btn",
+                    outerHTML: '<button id="cta-btn">Upgrade</button>',
+                    textExcerpt: "Upgrade",
+                    computedStyles: {},
+                    boundingBox: { x: 24, y: 48, width: 200, height: 48 },
+                    sourceHint: "src/components/UpgradeButton.tsx:27",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+
       await h.toggleViaPopup();
       const host = h.doc.querySelector("agentcue-root");
       assert.ok(host);
       const internalShadow = host.getInternalShadowForTest()!;
       const sendBtn = internalShadow.getElementById("sendBtn")!;
+      const copyBtn = internalShadow.getElementById("copyBtn")!;
       const syncBtn = internalShadow.getElementById("syncBtn")!;
       const launcherBtn = internalShadow.getElementById("launcherBtn")!;
+
+      // In Solo mode (offline), toolbar hides Send button
+      assert.equal(sendBtn.hidden, true);
 
       // Pick element while offline
       h.win.dispatchEvent(
@@ -221,16 +258,25 @@ describe("@agentcue/extension P1 security boundary, solo queue & UX lifecycle", 
       );
       const popInput = internalShadow.getElementById("popInput")!;
       const popSend = internalShadow.getElementById("popSend")!;
+      assert.match(popSend.textContent, /^Copy /);
+
+      // Backspace & Space inside popInput stop propagation so host hotkeys cannot hijack them
+      const bsEvent = makeEvent("keydown", { key: "Backspace", isTrusted: true });
+      popInput.dispatchEvent(bsEvent);
+      assert.equal(bsEvent.propagationStopped, true);
+
       popInput.value = "Make the Upgrade CTA pill rounded-full";
 
-      // Send while offline -> saved to solo offline queue in chrome.storage.local
+      // Primary action while offline -> copies Markdown, clears pins, flashes Copied
       popSend.dispatchEvent(makeEvent("click", { isTrusted: true }));
       await new Promise((r) => setTimeout(r, 25));
-      assert.equal(sendBtn.classList.contains("sent"), true);
-      assert.match(sendBtn.getAttribute("data-tip") || "", /Saved offline/i);
+      assert.equal(h.copiedTexts.length, 1);
+      assert.match(h.copiedTexts[0], /Make the Upgrade CTA pill rounded-full/);
+      assert.equal(copyBtn.classList.contains("copied"), true);
       assert.equal(h.postedCues.length, 0);
 
-      // Connect daemon with stored bridgeToken -> Sync button appears and flushes offline queue
+      // Connect daemon with stored bridgeToken -> Send reappears and Sync flushes pre-queued item
+      h.setBridgeOnline(true);
       await h.mockChrome.storage.local.set({
         "agentcue:extension-settings": {
           bridgeOrigin: "http://localhost:4318",
@@ -245,6 +291,7 @@ describe("@agentcue/extension P1 security boundary, solo queue & UX lifecycle", 
         bridgeOrigin: "http://localhost:4318",
       });
       await new Promise((r) => setTimeout(r, 15));
+      assert.equal(sendBtn.hidden, false);
 
       syncBtn.dispatchEvent(makeEvent("click", { isTrusted: true }));
       await new Promise((r) => setTimeout(r, 30));
