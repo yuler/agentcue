@@ -1,5 +1,6 @@
 export interface HoverNavController {
   getCurrent: () => Element | null;
+  resolveForClick: (hit: Element | null) => Element | null;
   setFromPointer: (el: Element | null) => Element | null;
   stepParent: () => Element | null;
   stepChild: () => Element | null;
@@ -36,6 +37,17 @@ export function createHoverNav(host: Element): HoverNavController {
 
   return {
     getCurrent: () => current,
+
+    // The adjusted hover target is only valid while the click still lands on
+    // the element the pointer was over. After a scroll or a stale hover left
+    // behind by an open popover, fall back to the element under the click.
+    resolveForClick(hit) {
+      if (!current || !pointerEl || !hit) return null;
+      if (current.isConnected === false) return null;
+      // Require the same deepest element. A descendant match would keep a
+      // stale body/container adjustment after scroll moves a child under the pointer.
+      return hit === pointerEl ? current : null;
+    },
 
     setFromPointer(el) {
       if (!isSelectableElement(el, host)) {

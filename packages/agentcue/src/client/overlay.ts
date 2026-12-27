@@ -531,12 +531,18 @@ export function mountOverlay(
           closePopover(true);
         }
         const mouseEvt = e as MouseEvent;
+        const hitRaw = document.elementFromPoint(
+          mouseEvt.clientX,
+          mouseEvt.clientY
+        );
+        const hit =
+          hitRaw === document.documentElement ? document.body || hitRaw : hitRaw;
         const newPin = createPinFromPoint(
           mouseEvt.clientX,
           mouseEvt.clientY,
           host,
           resolveFrameworkHints,
-          hoverNav.getCurrent()
+          hoverNav.resolveForClick(hit && hit !== host ? hit : null)
         );
         hoverNav.reset();
         if (!newPin) return;

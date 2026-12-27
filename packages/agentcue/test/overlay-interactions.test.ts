@@ -316,5 +316,12 @@ describe("hover parent/child navigation (ArrowUp/Down & Alt+Wheel)", () => {
     assert.equal(altWheelUp.defaultPrevented, true);
     assert.equal(altWheelUp.propagationStopped, true);
     assert.equal(selected[0], card);
+
+    // Adjusted target applies only while the click still lands on the hovered element
+    assert.equal(nav.setFromPointer(btn as unknown as Element), btn);
+    assert.equal(nav.stepParent(), card);
+    assert.equal(nav.resolveForClick(btn as unknown as Element), card);
+    assert.equal(nav.resolveForClick(section as unknown as Element), null);
+    assert.equal(nav.resolveForClick(null), null);
   });
 });
