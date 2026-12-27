@@ -75,10 +75,15 @@ depends = ["extension:build"]
 run = "bun test packages/extension"
 
 [tasks."extension:install"]
-description = "Build and install local @agentcue/extension to ~/.local/share/agentcue/extension"
+description = "Build and install local @agentcue/extension (Dev) to ~/.local/share/agentcue/extension-dev"
 depends = ["extension:build"]
 dir = "packages/extension"
 run = "bun scripts/install.mjs --local"
+
+[tasks."extension:install:prod"]
+description = "Download and install production @agentcue/extension to ~/.local/share/agentcue/extension"
+dir = "packages/extension"
+run = "bun scripts/install.mjs --production"
 
 [tasks."extension:clean"]
 description = "Remove @agentcue/extension build artifacts"
