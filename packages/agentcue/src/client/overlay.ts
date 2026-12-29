@@ -14,8 +14,9 @@ import {
   type ActivePin,
 } from "./dom.ts";
 import { createChannelPicker } from "./channel-picker.ts";
+import { createDraftPinsController } from "./draft-pins.ts";
 import { computeStatusView, createOverlayFeedback } from "./feedback.ts";
-import { createHoverNav, handleHoverWheelEvent } from "./hover-nav.ts";
+import { bindPickPointerListeners, createHoverNav } from "./hover-nav.ts";
 import { bindPopoverInputEvents, handleOverlayKeydown } from "./shortcuts.ts";
 import { createToolbarPositionController } from "./toolbar-position.ts";
 import {
@@ -120,6 +121,11 @@ export function mountOverlay(
       menuEl: channelMenu,
     },
     pageOrigin: window.location.origin,
+  });
+
+  const draftPins = createDraftPinsController({
+    getPathname: () => window.location.pathname,
+    getSnapshot: () => ({ pins, activePinId, liveDraftText: popInput.value }),
   });
 
   const toolbarPosition = createToolbarPositionController({
@@ -259,6 +265,7 @@ export function mountOverlay(
     if (!wasVisible) void popover.offsetWidth;
     popover.classList.add("visible");
     updateHoverBox(null);
+    draftPins.saveNow();
     renderPins(wasVisible);
     popInput.focus();
     popInput.selectionStart = popInput.value.length;
@@ -278,6 +285,7 @@ export function mountOverlay(
     activePinId = null;
     popover.classList.remove("visible");
     popInput.blur();
+    draftPins.saveNow();
     renderPins();
   }
 
@@ -320,6 +328,7 @@ export function mountOverlay(
     popover.classList.remove("visible");
     pins = [];
     markersHidden = false;
+    draftPins.clear();
     renderPins();
   }
 
@@ -348,6 +357,7 @@ export function mountOverlay(
     }
     feedback.cancelSendCollapse();
     pins = [];
+    draftPins.clear();
     renderPins();
     const defaultCopyTip = connected
       ? "Copy Markdown · C"
@@ -371,6 +381,7 @@ export function mountOverlay(
       if (!existingIds.has(item.id)) pins.push(item);
     }
     setActive(true);
+    draftPins.saveNow();
     renderPins();
     feedback.setSendFeedback("error", `Failed · ${reason}`, 3200);
   }
@@ -406,6 +417,7 @@ export function mountOverlay(
     feedback.cancelSendCollapse();
     const snapshot = [...ready];
     pins = [];
+    draftPins.clear();
     renderPins();
     feedback.setSendFeedback("sent", `Submitted ${snapshot.length} Pin(s) ✓`, 900);
     feedback.scheduleSendCollapse(700, () => setActive(false));
@@ -448,7 +460,10 @@ export function mountOverlay(
   syncBtn.addEventListener("click", () => void handleSyncOffline());
 
   bindPopoverInputEvents(popover, popInput, {
-    onInput: () => renderControls(),
+    onInput: () => {
+      draftPins.scheduleSave();
+      renderControls();
+    },
     onPrimaryAction: (e) => runPrimaryAction(e),
     onCommit: () => closePopover(true),
     onCancel: () => closePopover(false),
@@ -461,6 +476,7 @@ export function mountOverlay(
     activePinId = null;
     popover.classList.remove("visible");
     popInput.blur();
+    draftPins.saveNow();
     renderPins();
   });
 
@@ -480,95 +496,32 @@ export function mountOverlay(
     );
   }
 
-  onWindow(
-    "mousemove",
-    (e) => {
-      if (
-        !active ||
-        !pickMode ||
-        activePinId !== null ||
-        toolbarPosition.isDragging() ||
-        isOverlayEvent(e)
-      ) {
-        if (isOverlayEvent(e) || toolbarPosition.isDragging()) {
-          hoverNav.reset();
-          updateHoverBox(null);
-        }
-        return;
-      }
-      const raw = document.elementFromPoint(e.clientX, e.clientY);
-      const target =
-        raw === document.documentElement ? document.body || raw : raw;
-      const next = hoverNav.setFromPointer(target && target !== host ? target : null);
-      if (next !== hoveredEl) updateHoverBox(next);
+  // Pointer hover, click-to-pin, and wheel stepping live in ./hover-nav.ts
+  bindPickPointerListeners(onWindow, {
+    host,
+    hoverNav,
+    requireTrustedSend,
+    isOverlayEvent,
+    isPicking: () => active && pickMode,
+    hasActivePin: () => activePinId !== null,
+    isDragging: () => toolbarPosition.isDragging(),
+    getHoveredEl: () => hoveredEl,
+    updateHoverBox,
+    onPickClick: (clientX, clientY, hit) => {
+      if (activePinId !== null) closePopover(true);
+      const newPin = createPinFromPoint(
+        clientX,
+        clientY,
+        host,
+        resolveFrameworkHints,
+        hoverNav.resolveForClick(hit)
+      );
+      hoverNav.reset();
+      if (!newPin) return;
+      pins.push(newPin);
+      openPopover(newPin.id);
     },
-    { passive: true }
-  );
-
-  for (const evtName of [
-    "pointerdown",
-    "mousedown",
-    "mouseup",
-    "click",
-  ] as const) {
-    onWindow(
-      evtName,
-      (e) => {
-        if (requireTrustedSend && !e.isTrusted) return;
-        if (
-          !active ||
-          !pickMode ||
-          toolbarPosition.isDragging() ||
-          isOverlayEvent(e)
-        )
-          return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-        if (evtName !== "click") return;
-
-        if (activePinId !== null) {
-          closePopover(true);
-        }
-        const mouseEvt = e as MouseEvent;
-        const hitRaw = document.elementFromPoint(
-          mouseEvt.clientX,
-          mouseEvt.clientY
-        );
-        const hit =
-          hitRaw === document.documentElement ? document.body || hitRaw : hitRaw;
-        const newPin = createPinFromPoint(
-          mouseEvt.clientX,
-          mouseEvt.clientY,
-          host,
-          resolveFrameworkHints,
-          hoverNav.resolveForClick(hit && hit !== host ? hit : null)
-        );
-        hoverNav.reset();
-        if (!newPin) return;
-        pins.push(newPin);
-        openPopover(newPin.id);
-      },
-      { capture: true }
-    );
-  }
-
-  onWindow(
-    "wheel",
-    (e) =>
-      handleHoverWheelEvent(
-        e,
-        hoverNav,
-        () =>
-          active &&
-          pickMode &&
-          activePinId === null &&
-          !toolbarPosition.isDragging() &&
-          !isOverlayEvent(e),
-        updateHoverBox
-      ),
-    { passive: false, capture: true }
-  );
+  });
 
   onWindow(
     "keydown",
@@ -613,6 +566,9 @@ export function mountOverlay(
   };
   onWindow("scroll", scheduleReposition, { capture: true, passive: true });
   onWindow("resize", scheduleReposition, { passive: true });
+  onWindow("load", scheduleReposition, { once: true });
+  onWindow("pagehide", () => draftPins.saveNow());
+  onWindow("beforeunload", () => draftPins.saveNow());
 
   // Server event state reducer lives in ./transport.ts
   function connectSSE(): () => void {
@@ -652,10 +608,19 @@ export function mountOverlay(
     });
   }
 
+  const restoredDraft = draftPins.restore();
+  if (restoredDraft.pins.length > 0) {
+    pins = restoredDraft.pins;
+    renderPins();
+    if (restoredDraft.activePinId) {
+      setActive(true);
+      openPopover(restoredDraft.activePinId);
+    }
+  }
   renderControls();
   renderStatus();
   const unsubscribeEvents = connectSSE();
-  if (options?.startActive) {
+  if (options?.startActive && !active) {
     setActive(true);
   }
 
@@ -668,6 +633,7 @@ export function mountOverlay(
       renderControls();
     },
     destroy: () => {
+      draftPins.dispose();
       feedback.dispose();
       channelPicker.dispose();
       toolbarPosition.dispose();
