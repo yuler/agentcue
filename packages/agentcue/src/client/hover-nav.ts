@@ -118,3 +118,99 @@ export function handleHoverWheelEvent(
   onSelect(next);
   return true;
 }
+
+export interface PickPointerContext {
+  host: Element;
+  hoverNav: HoverNavController;
+  requireTrustedSend: boolean;
+  isOverlayEvent: (e: Event) => boolean;
+  isPicking: () => boolean;
+  hasActivePin: () => boolean;
+  isDragging: () => boolean;
+  getHoveredEl: () => Element | null;
+  updateHoverBox: (el: Element | null) => void;
+  onPickClick: (clientX: number, clientY: number, hit: Element | null) => void;
+}
+
+export function bindPickPointerListeners(
+  onWindow: <K extends keyof WindowEventMap>(
+    type: K,
+    listener: (ev: WindowEventMap[K]) => void,
+    opts?: AddEventListenerOptions
+  ) => void,
+  ctx: PickPointerContext
+): void {
+  const resolveTarget = (clientX: number, clientY: number): Element | null => {
+    const raw = document.elementFromPoint(clientX, clientY);
+    const target =
+      raw === document.documentElement ? document.body || raw : raw;
+    return target && target !== ctx.host ? target : null;
+  };
+
+  onWindow(
+    "mousemove",
+    (e) => {
+      if (
+        !ctx.isPicking() ||
+        ctx.hasActivePin() ||
+        ctx.isDragging() ||
+        ctx.isOverlayEvent(e)
+      ) {
+        if (ctx.isOverlayEvent(e) || ctx.isDragging()) {
+          ctx.hoverNav.reset();
+          ctx.updateHoverBox(null);
+        }
+        return;
+      }
+      const next = ctx.hoverNav.setFromPointer(
+        resolveTarget(e.clientX, e.clientY)
+      );
+      if (next !== ctx.getHoveredEl()) ctx.updateHoverBox(next);
+    },
+    { passive: true }
+  );
+
+  for (const evtName of [
+    "pointerdown",
+    "mousedown",
+    "mouseup",
+    "click",
+  ] as const) {
+    onWindow(
+      evtName,
+      (e) => {
+        if (ctx.requireTrustedSend && !e.isTrusted) return;
+        if (!ctx.isPicking() || ctx.isDragging() || ctx.isOverlayEvent(e)) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        if (evtName !== "click") return;
+        const mouseEvt = e as MouseEvent;
+        ctx.onPickClick(
+          mouseEvt.clientX,
+          mouseEvt.clientY,
+          resolveTarget(mouseEvt.clientX, mouseEvt.clientY)
+        );
+      },
+      { capture: true }
+    );
+  }
+
+  onWindow(
+    "wheel",
+    (e) =>
+      handleHoverWheelEvent(
+        e,
+        ctx.hoverNav,
+        () =>
+          ctx.isPicking() &&
+          !ctx.hasActivePin() &&
+          !ctx.isDragging() &&
+          !ctx.isOverlayEvent(e),
+        ctx.updateHoverBox
+      ),
+    { passive: false, capture: true }
+  );
+}
