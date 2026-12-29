@@ -287,6 +287,18 @@ export function clearDraftPins(
   writeDraftPins(pathname, { pins: [], activePinId: null }, options);
 }
 
+function draftFingerprint(serialized: {
+  pins: SerializedDraftPin[];
+  activePinId?: string;
+}): string {
+  return JSON.stringify({
+    pins: serialized.pins,
+    activePinId: serialized.activePinId ?? null,
+  });
+}
+
+const EMPTY_DRAFT_FINGERPRINT = draftFingerprint({ pins: [] });
+
 export function createDraftPinsController(opts: {
   getPathname: () => string;
   getSnapshot: () => DraftSnapshot;
@@ -298,6 +310,11 @@ export function createDraftPinsController(opts: {
   const debounceMs = opts.debounceMs ?? DEFAULT_DRAFT_DEBOUNCE_MS;
   const getNow = opts.now ?? (() => Date.now());
   let timer: ReturnType<typeof setTimeout> | null = null;
+  // Last draft content this instance restored or wrote, per pathname. Used to
+  // skip redundant writes so an idle tab's unload cannot clobber or resurrect
+  // drafts that another tab on the same path changed in the meantime.
+  let syncedPath: string | null = null;
+  let syncedFingerprint: string | null = null;
 
   const cancelTimer = () => {
     if (timer !== null) {
@@ -312,31 +329,71 @@ export function createDraftPinsController(opts: {
     now: getNow(),
   });
 
+  const writeSnapshot = () => {
+    const pathname = opts.getPathname();
+    const snapshot = opts.getSnapshot();
+    const path = normalizeDraftPathname(pathname);
+    const fingerprint = draftFingerprint(
+      serializeDraftPins(
+        snapshot.pins,
+        snapshot.activePinId,
+        snapshot.liveDraftText
+      )
+    );
+    if (
+      syncedPath === path &&
+      syncedFingerprint !== null &&
+      fingerprint === syncedFingerprint
+    ) {
+      return;
+    }
+    writeDraftPins(pathname, snapshot, persistenceOpts());
+    syncedPath = path;
+    syncedFingerprint = fingerprint;
+  };
+
   const saveNow = () => {
     cancelTimer();
-    writeDraftPins(opts.getPathname(), opts.getSnapshot(), persistenceOpts());
+    writeSnapshot();
   };
 
   const scheduleSave = () => {
     cancelTimer();
     timer = setTimeout(() => {
       timer = null;
-      writeDraftPins(opts.getPathname(), opts.getSnapshot(), persistenceOpts());
+      writeSnapshot();
     }, debounceMs);
   };
 
   const clear = () => {
     cancelTimer();
-    clearDraftPins(opts.getPathname(), persistenceOpts());
+    const pathname = opts.getPathname();
+    clearDraftPins(pathname, persistenceOpts());
+    syncedPath = normalizeDraftPathname(pathname);
+    syncedFingerprint = EMPTY_DRAFT_FINGERPRINT;
   };
 
-  const restore = () => readDraftPins(opts.getPathname(), persistenceOpts());
+  const restore = () => {
+    const pathname = opts.getPathname();
+    const restored = readDraftPins(pathname, persistenceOpts());
+    syncedPath = normalizeDraftPathname(pathname);
+    syncedFingerprint = draftFingerprint(
+      serializeDraftPins(restored.pins, restored.activePinId)
+    );
+    return restored;
+  };
 
   return {
     restore,
     scheduleSave,
     saveNow,
     clear,
-    dispose: () => cancelTimer(),
+    dispose: () => {
+      // Flush a pending debounced write instead of dropping the latest edits.
+      if (timer !== null) {
+        cancelTimer();
+        writeSnapshot();
+      }
+    },
   };
 }

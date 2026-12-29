@@ -244,6 +244,93 @@ describe("draft-pins persistence", () => {
   });
 });
 
+describe("draft-pins controller cross-tab safety", () => {
+  it("does not let an unchanged instance overwrite or resurrect drafts changed by another tab", () => {
+    const storage = createMemoryStorage();
+    const makeCtrl = (pins: ActivePin[]) =>
+      createDraftPinsController({
+        getPathname: () => "/shared",
+        getSnapshot: () => ({ pins, activePinId: null }),
+        storage,
+        doc: null,
+        now: () => 5000,
+      });
+
+    // Tab B loads before any draft exists.
+    const tabBPins: ActivePin[] = [];
+    const tabB = makeCtrl(tabBPins);
+    tabB.restore();
+
+    // Tab A writes drafts afterwards.
+    writeDraftPins(
+      "/shared",
+      { pins: [makePin({ id: "a1", note: "From tab A" })], activePinId: null },
+      { storage, now: 5000 }
+    );
+
+    // Tab B unloads without edits: must not delete tab A's drafts.
+    tabB.saveNow();
+    assert.equal(
+      readDraftPins("/shared", { storage, now: 5000, doc: null }).pins[0]?.note,
+      "From tab A"
+    );
+
+    // Tab B edits: its own change is written.
+    tabBPins.push(makePin({ id: "b1", note: "From tab B" }));
+    tabB.saveNow();
+    assert.equal(
+      readDraftPins("/shared", { storage, now: 5000, doc: null }).pins[0]?.note,
+      "From tab B"
+    );
+
+    // Tab C restored tab B's draft; tab B then clears explicitly.
+    const tabCPins = readDraftPins("/shared", {
+      storage,
+      now: 5000,
+      doc: null,
+    }).pins;
+    const tabC = makeCtrl(tabCPins);
+    tabC.restore();
+    tabB.clear();
+    // Tab C unloads without edits: must not resurrect the cleared draft.
+    tabC.saveNow();
+    assert.deepEqual(
+      readDraftPins("/shared", { storage, now: 5000, doc: null }),
+      { pins: [], activePinId: null }
+    );
+  });
+
+  it("flushes a pending debounced save on dispose", async () => {
+    const storage = createMemoryStorage();
+    const pin = makePin({ id: "p-dispose", note: "" });
+    const ctrl = createDraftPinsController({
+      getPathname: () => "/dispose",
+      getSnapshot: () => ({
+        pins: [pin],
+        activePinId: "p-dispose",
+        liveDraftText: "Typed before unmount",
+      }),
+      storage,
+      doc: null,
+      debounceMs: 30,
+      now: () => 5000,
+    });
+    ctrl.restore();
+    ctrl.scheduleSave();
+    ctrl.dispose();
+    assert.equal(
+      readDraftPins("/dispose", { storage, now: 5000, doc: null }).pins[0]
+        ?.note,
+      "Typed before unmount"
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(
+      readDraftPins("/dispose", { storage, now: 5000, doc: null }).pins.length,
+      1
+    );
+  });
+});
+
 describe("pinCoords lazy DOM re-attachment and boundingBox fallback", () => {
   it("falls back to boundingBox + relX/relY when element is missing, then lazily re-attaches when mounted", () => {
     const prevWindow = globalThis.window;
