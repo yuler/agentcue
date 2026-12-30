@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import {
+  copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -11,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -186,6 +187,90 @@ describe("CLI install script (local & prod)", () => {
     } finally {
       server.close();
       rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("restarts a running daemon on the newly linked build when switching installs", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "agentcue-install-restart-test-"));
+    const realHome = homedir();
+
+    const portProbe = createServer();
+    await new Promise<void>((resolveListen) => portProbe.listen(0, "127.0.0.1", resolveListen));
+    const probeAddress = portProbe.address();
+    const daemonPort = typeof probeAddress === "object" && probeAddress ? probeAddress.port : 0;
+    await new Promise<void>((resolveClose) => portProbe.close(() => resolveClose()));
+
+    const home = join(tmp, "home");
+    mkdirSync(home, { recursive: true });
+    const binDest = join(tmp, "bin", "agentcue");
+    const prodDir = join(tmp, "cli-prod");
+    mkdirSync(prodDir, { recursive: true });
+    copyFileSync(join(pkgRoot, "dist", "cli.js"), join(prodDir, "cli.js"));
+    copyFileSync(join(pkgRoot, "dist", "client.js"), join(prodDir, "client.js"));
+    const env = {
+      ...process.env,
+      HOME: home,
+      AGENTCUE_CLI_DEV_DIR: join(tmp, "cli-dev"),
+      AGENTCUE_CLI_PROD_DIR: join(tmp, "cli-prod"),
+      AGENTCUE_BIN_DEST: binDest,
+      AGENTCUE_NPM_REGISTRY: "http://127.0.0.1:9",
+      AGENTCUE_PORT: String(daemonPort),
+      AGENTCUE_HOST: "127.0.0.1",
+    };
+    delete (env as Record<string, string | undefined>).AGENTCUE_NO_DAEMON_RESTART;
+    delete (env as Record<string, string | undefined>).AGENTCUE_TOKEN;
+
+    const health = async () => {
+      try {
+        const res = await fetch("http://127.0.0.1:" + daemonPort + "/api/health");
+        return res.ok ? ((await res.json()) as { pid: number; version: string }) : null;
+      } catch {
+        return null;
+      }
+    };
+    try {
+      await execFileAsync("bun", [installScript, "--local"], { cwd: pkgRoot, env });
+      const daemon = spawn(binDest, ["serve", "--daemon", "--port", String(daemonPort)], {
+        cwd: pkgRoot,
+        env,
+        detached: true,
+        stdio: "ignore",
+      });
+      daemon.unref();
+      let started = await health();
+      for (let i = 0; i < 40 && !started; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        started = await health();
+      }
+      assert.ok(started, "daemon should start");
+      assert.match(started.version, /-dev\+/);
+
+      const { stdout } = await execFileAsync("bun", [installScript, "--production"], {
+        cwd: pkgRoot,
+        env,
+      });
+      assert.match(stdout, /Restarting running agentcue daemon/);
+      const afterProd = await health();
+      assert.ok(afterProd, "daemon should be running after switching to prod");
+      assert.notEqual(afterProd.pid, started.pid);
+      assert.match(afterProd.version, /^\d+\.\d+\.\d+$/);
+
+      await execFileAsync("bun", [installScript, "--local"], { cwd: pkgRoot, env });
+      const afterLocal = await health();
+      assert.ok(afterLocal, "daemon should be running after switching back to local");
+      assert.notEqual(afterLocal.pid, afterProd.pid);
+      assert.match(afterLocal.version, /-dev\+/);
+    } finally {
+      const current = await health();
+      if (current?.pid) {
+        try {
+          process.kill(current.pid, "SIGTERM");
+        } catch {
+          // already stopped
+        }
+      }
+      rmSync(tmp, { recursive: true, force: true });
+      assert.equal(homedir(), realHome);
     }
   });
 });

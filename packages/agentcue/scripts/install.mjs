@@ -64,7 +64,12 @@ function gitOutput(args) {
 
 export function resolveDevVersion() {
   const base = resolveRepoVersion(repoRoot);
-  const branch = gitOutput(["rev-parse", "--abbrev-ref", "HEAD"]) || "unknown";
+  // Keep branch names inside the semver build-metadata charset so the dev version is recognized.
+  const branch =
+    (gitOutput(["rev-parse", "--abbrev-ref", "HEAD"]) || "unknown").replace(
+      /[^0-9A-Za-z._/-]+/g,
+      "-"
+    );
   const commit = gitOutput(["rev-parse", "--short", "HEAD"]) || "unknown";
   const dirty = gitOutput(["status", "--porcelain"]) ? "-dirty" : "";
   return `${base}-dev+${branch}@${commit}${dirty}`;
@@ -107,13 +112,13 @@ async function probeDaemon(origin, token) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 1000);
   try {
-    const res = await fetch(`${origin}/health`, {
+    const res = await fetch(`${origin}/api/health`, {
       headers,
       signal: controller.signal,
     });
     if (!res.ok) return null;
     const data = await res.json();
-    return data && data.ok ? data : null;
+    return data && data.ok === true && data.service === "agentcue" ? data : null;
   } catch {
     return null;
   } finally {
