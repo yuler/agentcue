@@ -126,6 +126,10 @@ mise run dev
 
 # Build all packages/apps/examples and run the test suite
 mise run check
+
+# Switch global ~/.local/bin/agentcue between local dev build and npm production build
+mise run cli:install
+mise run cli:install:prod
 ```
 
 ### Workspace Targets

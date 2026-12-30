@@ -17,6 +17,24 @@ function parseNonZeroSemver(value: unknown): [number, number, number] | null {
   return parts[0] > 0 || parts[1] > 0 || parts[2] > 0 ? parts : null;
 }
 
+/**
+ * Normalize a non-zero semver string, preserving optional prerelease / build metadata
+ * (e.g. `0.4.2-dev+main@a1b2c3d-dirty`).
+ */
+export function normalizeNonZeroVersion(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const m =
+    /^v?(\d+)\.(\d+)\.(\d+)((?:-[0-9A-Za-z._-]+)?(?:\+[0-9A-Za-z._@/-]+)?)$/.exec(
+      value.trim()
+    );
+  if (!m) return null;
+  const major = Number(m[1]);
+  const minor = Number(m[2]);
+  const patch = Number(m[3]);
+  if (major === 0 && minor === 0 && patch === 0) return null;
+  return `${major}.${minor}.${patch}${m[4]}`;
+}
+
 let cachedVersion: string | undefined;
 
 /**
@@ -26,9 +44,9 @@ export function getAgentcueVersion(): string {
   if (cachedVersion) return cachedVersion;
 
   if (typeof __AGENTCUE_VERSION__ === "string") {
-    const parsed = parseNonZeroSemver(__AGENTCUE_VERSION__);
-    if (parsed) {
-      cachedVersion = parsed.join(".");
+    const normalized = normalizeNonZeroVersion(__AGENTCUE_VERSION__);
+    if (normalized) {
+      cachedVersion = normalized;
       return cachedVersion;
     }
   }
