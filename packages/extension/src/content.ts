@@ -8,12 +8,15 @@ import type {
   BridgeTransportHandlers,
   CueDispatchResult,
 } from "../../agentcue/src/client/transport.ts";
+import { createExtensionDraftStorageAdapter } from "./draft-storage.ts";
 import {
   DEFAULT_BRIDGE_ORIGIN,
   DEFAULT_EXTENSION_SETTINGS,
+  extractSiteOrigin,
   HINT_REQUEST_EVENT,
   HINT_RESPONSE_EVENT,
   isLocalhostUrl,
+  isSiteAutoEnabled,
   normalizeSettings,
   sanitizeFrameworkHints,
   SSE_PORT_NAME,
@@ -32,6 +35,9 @@ declare global {
 }
 
 export function createExtensionBridgeTransport(): BridgeTransport {
+  let reconnectPortIfIdle: (() => void) | null = null;
+  let lastHealthCheckAt = 0;
+
   return {
     sendCue(payload): Promise<CueDispatchResult> {
       return chrome.runtime
@@ -52,6 +58,31 @@ export function createExtensionBridgeTransport(): BridgeTransport {
           status: 0,
           error: err instanceof Error ? err.message : "Extension bridge error",
         }));
+    },
+    deleteCue(cueId: string) {
+      return chrome.runtime
+        .sendMessage<{ ok: boolean; error?: string }>({
+          type: "ext:delete-cue",
+          cueId,
+        })
+        .then((res) => res || { ok: false, error: "Empty response" })
+        .catch((err) => ({
+          ok: false,
+          error: err instanceof Error ? err.message : "Extension bridge error",
+        }));
+    },
+    requestHealthCheck() {
+      const now = Date.now();
+      if (now - lastHealthCheckAt < 2000) return;
+      lastHealthCheckAt = now;
+      reconnectPortIfIdle?.();
+      try {
+        void chrome.runtime.sendMessage({ type: "ext:check-sse" }).catch(() => {
+          // ignore if background worker is sleeping
+        });
+      } catch {
+        // ignore runtime errors
+      }
     },
     queueOfflineCue(payload) {
       return chrome.runtime
@@ -156,6 +187,13 @@ export function createExtensionBridgeTransport(): BridgeTransport {
         }
       };
 
+      reconnectPortIfIdle = () => {
+        if (active && !suspended && !port) {
+          clearReconnectTimer();
+          connect();
+        }
+      };
+
       const handlePageHide = () => {
         suspended = true;
         clearReconnectTimer();
@@ -178,6 +216,7 @@ export function createExtensionBridgeTransport(): BridgeTransport {
       return () => {
         active = false;
         suspended = false;
+        reconnectPortIfIdle = null;
         clearReconnectTimer();
         if (typeof window !== "undefined") {
           window.removeEventListener("pagehide", handlePageHide);
@@ -194,7 +233,11 @@ export function initContentBridge(): void {
   window.__AGENTCUE_CONTENT_READY__ = true;
 
   let overlayInstance: OverlayInstance | null = null;
-  let currentSettings: ExtensionSettings = { ...DEFAULT_EXTENSION_SETTINGS };
+  let currentSettings: ExtensionSettings = {
+    ...DEFAULT_EXTENSION_SETTINGS,
+    allowedOrigins: [],
+  };
+  let temporarilyActivated = false;
   let listeningHints = false;
   let capturedHints: FrameworkHints | undefined;
 
@@ -208,9 +251,7 @@ export function initContentBridge(): void {
   });
 
   function requestMainWorldHints(el: Element): FrameworkHints | undefined {
-    if (!isLocalhostUrl(window.location?.href)) {
-      return undefined;
-    }
+    if (!isLocalhostUrl(window.location?.href)) return undefined;
     capturedHints = undefined;
     listeningHints = true;
     try {
@@ -278,6 +319,28 @@ export function initContentBridge(): void {
     overlayInstance = null;
   }
 
+  function buildSiteActivationOption() {
+    const origin = extractSiteOrigin(window.location?.href);
+    if (!origin) return undefined;
+    return {
+      origin,
+      isLocalhost: isLocalhostUrl(window.location?.href),
+      isAllowed: () => isSiteAutoEnabled(window.location?.href, currentSettings),
+      setAllowed: async (allowed: boolean) => {
+        try {
+          await chrome.runtime.sendMessage({
+            type: "ext:set-site-enabled",
+            origin,
+            allowed,
+          });
+          return allowed;
+        } catch {
+          return isSiteAutoEnabled(window.location?.href, currentSettings);
+        }
+      },
+    };
+  }
+
   function mountWithSettings(
     bridgeOrigin: string,
     showFloatingBar: boolean,
@@ -285,6 +348,7 @@ export function initContentBridge(): void {
   ) {
     if (overlayInstance) {
       overlayInstance.setHideLauncherWhenIdle(!showFloatingBar);
+      overlayInstance.syncSiteState?.();
       if (startActive) {
         overlayInstance.togglePickMode();
       }
@@ -302,6 +366,8 @@ export function initContentBridge(): void {
           hideLauncherWhenIdle: !showFloatingBar,
           onActiveChange: notifyActiveChange,
           resolveFrameworkHints: requestMainWorldHints,
+          draftStorage: createExtensionDraftStorageAdapter(),
+          siteActivation: buildSiteActivationOption(),
         });
       }
     };
@@ -322,6 +388,14 @@ export function initContentBridge(): void {
       return;
     }
     if (!settings.enabled) {
+      temporarilyActivated = false;
+      unmountOverlay();
+      return;
+    }
+    const allowed =
+      isSiteAutoEnabled(window.location?.href, settings) ||
+      temporarilyActivated;
+    if (!allowed) {
       unmountOverlay();
       return;
     }
@@ -343,6 +417,8 @@ export function initContentBridge(): void {
       return { active: false, embedded: true, embeddedSource };
     }
 
+    temporarilyActivated = true;
+
     if (overlayInstance) {
       overlayInstance.setHideLauncherWhenIdle(!showFloatingBar);
       overlayInstance.togglePickMode();
@@ -355,6 +431,28 @@ export function initContentBridge(): void {
       active: mounted ? mounted.isActive() : true,
     };
   }
+
+  // Quiet-mode shortcut listener: on non-localhost pages where the overlay is
+  // not mounted yet, Cmd/Ctrl+Shift+F temporarily activates it for this page.
+  window.addEventListener(
+    "keydown",
+    (e: KeyboardEvent) => {
+      if (!e.isTrusted) return;
+      if (e.isComposing || e.keyCode === 229) return;
+      if (!((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === "KeyF")) {
+        return;
+      }
+      if (overlayInstance || !currentSettings.enabled) return;
+      if (detectEmbeddedSource()) return;
+      e.preventDefault();
+      e.stopPropagation();
+      bootIsolatedOverlay(
+        currentSettings.bridgeOrigin,
+        currentSettings.showFloatingBar
+      );
+    },
+    { capture: true }
+  );
 
   chrome.runtime.onMessage.addListener((raw, _sender, sendResponse) => {
     const msg = raw as TabCommandMessage;
@@ -388,6 +486,12 @@ export function initContentBridge(): void {
       return false;
     }
 
+    if (msg.type === "ext:url-changed") {
+      overlayInstance?.handleUrlChange?.();
+      sendResponse({ ok: true });
+      return false;
+    }
+
     return false;
   });
 
@@ -417,7 +521,10 @@ export function initContentBridge(): void {
         syncLifecycle(settings);
       })
       .catch(() => {
-        syncLifecycle({ ...DEFAULT_EXTENSION_SETTINGS });
+        syncLifecycle({
+          ...DEFAULT_EXTENSION_SETTINGS,
+          allowedOrigins: [],
+        });
       });
   } catch {
     // ignore storage unavailability

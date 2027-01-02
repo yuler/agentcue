@@ -175,11 +175,15 @@ export class MockDocument extends MockNode {
 }
 
 export class MockWindow extends MockNode {
-  location: { href: string };
+  location: { href: string; origin: string; pathname: string };
   innerWidth = 1280;
   innerHeight = 800;
   __AGENTCUE_CONTENT_READY__?: boolean;
-  constructor(href: string) { super(); this.location = { href }; }
+  constructor(href: string) {
+    super();
+    const u = new URL(href);
+    this.location = { href, origin: u.origin, pathname: u.pathname };
+  }
   getComputedStyle() {
     return { getPropertyValue: (prop: string) => (prop === "padding" ? "12px" : "") };
   }
@@ -239,6 +243,7 @@ export async function createExtensionHarness(options: { tabUrl: string; bridgeOn
   let activeContentPort: MockPort | null = null;
   const injectedFiles: Array<{ file: string; world?: string }> = [];
   const postedCues: Array<{ url: string; headers?: HeadersInit; payload: CuePayload }> = [];
+  const deletedCueIds: string[] = [];
   const stateRequests: Array<{ url: string; headers?: HeadersInit }> = [];
   const iconUpdates: Array<{ tabId?: number; path: Record<string, string> }> = [];
   const badgeUpdates: Array<{ tabId?: number; text: string }> = [];
@@ -379,6 +384,15 @@ export async function createExtensionHarness(options: { tabUrl: string; bridgeOn
     },
     fetch: async (input: string | URL, init?: RequestInit) => {
       const url = String(input);
+      const method = (init?.method || "GET").toUpperCase();
+      if (method === "DELETE" && url.includes("/api/cues/")) {
+        const id = decodeURIComponent(url.split("/api/cues/")[1] || "");
+        deletedCueIds.push(id);
+        return new Response(JSON.stringify({ ok: true, cueId: id }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       if (url.endsWith("/api/cues") || url.endsWith("/api/cue")) {
         const payload = JSON.parse(String(init?.body || "{}")) as CuePayload;
         postedCues.push({ url, headers: init?.headers, payload });
@@ -435,7 +449,7 @@ export async function createExtensionHarness(options: { tabUrl: string; bridgeOn
   initBackground();
 
   return {
-    win, doc, targetButton, mockChrome, postedCues, stateRequests, injectedFiles, iconUpdates, badgeUpdates, copiedTexts,
+    win, doc, targetButton, mockChrome, postedCues, deletedCueIds, stateRequests, injectedFiles, iconUpdates, badgeUpdates, copiedTexts,
     setBridgeOnline: (next: boolean) => { bridgeOnline = next; },
     getActivePort: () => activeContentPort,
     triggerContentLoad: async () => { registeringTarget = "content"; initContentBridge(); await new Promise((r) => setTimeout(r, 15)); },

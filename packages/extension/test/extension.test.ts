@@ -9,9 +9,11 @@ import {
   buildBridgeAuthHeaders,
   consumeSseResponse,
   DEFAULT_BRIDGE_ORIGIN,
+  deleteCueFromBridge,
   fetchBridgeState,
   isInjectableTabUrl,
   isLocalhostUrl,
+  isSiteAutoEnabled,
   isValidCuePayload,
   normalizeBridgeOrigin,
   normalizeBridgeToken,
@@ -19,6 +21,7 @@ import {
   sanitizeFrameworkHints,
   sendCueToBridge,
 } from "../src/protocol.ts";
+import { buildOverviewGroups } from "../src/popup-notes.ts";
 
 const extRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = join(extRoot, "dist");
@@ -106,6 +109,23 @@ describe("@agentcue/extension protocol & helpers", () => {
     assert.equal(isInjectableTabUrl("http://localhost:3000"), true);
     assert.equal(isInjectableTabUrl("chrome://extensions"), false);
     assert.equal(isInjectableTabUrl("about:blank"), false);
+
+    assert.equal(
+      isSiteAutoEnabled("http://localhost:5173/app", { allowedOrigins: [] }),
+      true
+    );
+    assert.equal(
+      isSiteAutoEnabled("https://staging.example.com/app", {
+        allowedOrigins: [],
+      }),
+      false
+    );
+    assert.equal(
+      isSiteAutoEnabled("https://staging.example.com/app", {
+        allowedOrigins: ["https://staging.example.com"],
+      }),
+      true
+    );
   });
 
   it("proxies health checks, Cue submissions, and SSE streams against a live agentcue daemon", async () => {
@@ -133,6 +153,15 @@ describe("@agentcue/extension protocol & helpers", () => {
       const dispatchRes = await sendCueToBridge(server.origin, sampleCue);
       assert.equal(dispatchRes.ok, true);
       assert.ok(dispatchRes.cueId);
+
+      const dispatchRes2 = await sendCueToBridge(server.origin, sampleCue);
+      assert.equal(dispatchRes2.ok, true);
+      const delRes = await deleteCueFromBridge(
+        server.origin,
+        dispatchRes2.cueId!
+      );
+      assert.equal(delRes.ok, true);
+      assert.equal(server.store.getCue(dispatchRes2.cueId!), undefined);
 
       server.store.resolveCue(dispatchRes.cueId!, { summary: "Updated padding" });
 
@@ -277,5 +306,63 @@ describe("@agentcue/extension protocol & helpers", () => {
       assert.equal(existsSync(fullPath), true, `Missing dist/${file}`);
       assert.ok(statSync(fullPath).size > 0, `Empty dist/${file}`);
     }
+  });
+
+  it("groups cross-tab drafts and open Cues cleanly for the popup overview", () => {
+    const groups = buildOverviewGroups(
+      [
+        {
+          pageKey: "http://localhost:5173/pricing",
+          pageUrl: "http://localhost:5173/pricing?tab=pro",
+          pageTitle: "Pricing",
+          pins: [
+            {
+              id: "p1",
+              relX: 0.5,
+              relY: 0.5,
+              note: "Fix card gap",
+              context: sampleCue.pins[0].context,
+            },
+          ],
+          updatedAt: 200,
+        },
+      ],
+      [
+        {
+          id: "cue_1",
+          sessionId: "ses_1",
+          pageOrigin: "http://localhost:5173",
+          pageUrl: "http://localhost:5173/pricing",
+          pageTitle: "Pricing",
+          status: "pending",
+          pins: [
+            {
+              ...sampleCue.pins[0],
+              id: "pin_1",
+              status: "pending",
+              updatedAt: 250,
+            },
+          ],
+          createdAt: 250,
+          updatedAt: 250,
+        },
+        {
+          id: "cue_done",
+          sessionId: "ses_1",
+          pageOrigin: "http://localhost:5173",
+          pageUrl: "http://localhost:5173/done",
+          pageTitle: "Done",
+          status: "resolved",
+          pins: [],
+          createdAt: 300,
+          updatedAt: 300,
+        },
+      ]
+    );
+
+    assert.equal(groups.length, 1);
+    assert.equal(groups[0].pageKey, "http://localhost:5173/pricing");
+    assert.equal(groups[0].draft?.pins.length, 1);
+    assert.equal(groups[0].openCues.length, 1);
   });
 });
