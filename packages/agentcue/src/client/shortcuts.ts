@@ -11,6 +11,7 @@ export interface OverlayShortcutContext {
   setActive: (next: boolean) => void;
   setPickMode: (next: boolean) => void;
   closePopover: (commit: boolean) => void;
+  closePanel?: () => boolean;
   primaryAction: (e: Event) => void;
   dispatchCue: (e: Event) => void;
   copyMarkdown: () => void;
@@ -97,6 +98,8 @@ export function handleOverlayKeydown(
     e.stopPropagation();
     if (ctx.hasActivePin()) {
       ctx.closePopover(false);
+    } else if (ctx.closePanel?.()) {
+      return;
     } else {
       ctx.setActive(false);
     }

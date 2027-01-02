@@ -276,6 +276,67 @@ describe("@agentcue/extension shared SSE hub lifecycle", () => {
       mocks.restore();
     }
   });
+
+  it("aborts and reconnects stalled SSE streams when heartbeat timeout expires, and stays alive when : ping arrives", async () => {
+    const mocks = installDeferredHubMocks();
+    const receivedMsgs: Array<{ type: string }> = [];
+    const controllers: Array<ReadableStreamDefaultController<Uint8Array>> = [];
+    const encoder = new TextEncoder();
+
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
+      const signal = init!.signal!;
+      mocks.upstreams.push({ url: String(input), headers: init?.headers, signal });
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controllers.push(controller);
+            signal.addEventListener("abort", () => {
+              try {
+                controller.close();
+              } catch {
+                // ignore
+              }
+            });
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "text/event-stream" } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const hub = createSharedSseHub({
+        heartbeatTimeoutMs: 60,
+        retryDelayMs: 20,
+      });
+      const port = createMockPort();
+      port.postMessage = (msg) => {
+        receivedMsgs.push(msg as { type: string });
+      };
+      hub.attach(port as unknown as chrome.runtime.Port);
+      await mocks.resolvePendingGets();
+      assert.equal(mocks.upstreams.length, 1);
+
+      // Send : ping before timeout -> keeps first stream alive
+      await new Promise((r) => setTimeout(r, 35));
+      controllers[0].enqueue(encoder.encode(": ping\n\n"));
+      await new Promise((r) => setTimeout(r, 35));
+      assert.equal(mocks.upstreams[0].signal.aborted, false);
+
+      // Now go silent past 60ms -> watchdog aborts and opens a fresh upstream
+      await new Promise((r) => setTimeout(r, 85));
+      await mocks.resolvePendingGets();
+      assert.equal(mocks.upstreams[0].signal.aborted, true);
+      assert.ok(receivedMsgs.some((m) => m.type === "sse:error"));
+      assert.ok(mocks.upstreams.length >= 2);
+
+      port.disconnect();
+      await flush();
+    } finally {
+      globalThis.fetch = prevFetch;
+      mocks.restore();
+    }
+  });
 });
 
 describe("@agentcue/extension content SSE transport bfcache lifecycle", () => {

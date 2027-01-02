@@ -1,5 +1,7 @@
-// Status view formatting lives in ./feedback.ts
+// Status view formatting lives in ./feedback.ts; Notes panel lives in ./notes-panel.ts; icons in ./icons.ts
 import { CHANNEL_PICKER_CSS } from "./channel-picker.ts";
+import { ICON_EYE, ICON_LOGO, ICON_NOTES, ICON_PAUSE } from "./icons.ts";
+import { NOTES_PANEL_CSS } from "./notes-panel-styles.ts";
 import { OVERLAY_CSS } from "./styles.ts";
 import { TOOLBAR_POSITION_CSS } from "./toolbar-position.ts";
 import { extractPinContext, type FrameworkHints } from "./extract.ts";
@@ -10,9 +12,12 @@ import type {
   StoredPin,
 } from "../shared/types.ts";
 
+export { ICON_EYE, ICON_EYE_OFF, ICON_LOGO, ICON_NOTES, ICON_PAUSE, ICON_PICK } from "./icons.ts";
+
 export interface ActivePin {
   id: string;
-  el: Element;
+  el: Element | null;
+  detached?: boolean;
   relX: number;
   relY: number;
   note: string;
@@ -81,6 +86,7 @@ export function syncBadgeDom(
     }
   }
   pins.forEach((pin, idx) => {
+    if (pin.detached || !pin.el) return;
     const { x, y } = pinCoords(pin);
     let badge = badgeEls.get(pin.id);
     if (!badge) {
@@ -128,7 +134,8 @@ export function syncSubmittedPinBadges(
   pinsLayer: HTMLDivElement,
   submittedEls: Map<string, HTMLDivElement>,
   cues: StoredCue[],
-  currentPageUrl: string
+  currentPageUrl: string,
+  onSubmittedPinClick?: (cueId: string, pinId: string) => void
 ) {
   const visiblePins: Array<{ cue: StoredCue; pin: StoredPin }> = [];
   let currentPath = "";
@@ -164,11 +171,19 @@ export function syncSubmittedPinBadges(
     }
   }
 
-  for (const { pin } of visiblePins) {
+  for (const { cue, pin } of visiblePins) {
     const { x, y } = locateStoredPinCoords(pin);
     let badge = submittedEls.get(pin.id);
     if (!badge) {
       badge = document.createElement("div");
+      if (onSubmittedPinClick) {
+        const cueId = cue.id;
+        const pinId = pin.id;
+        badge.addEventListener("click", (e) => {
+          e.stopPropagation();
+          onSubmittedPinClick(cueId, pinId);
+        });
+      }
       submittedEls.set(pin.id, badge);
       pinsLayer.appendChild(badge);
     }
@@ -220,8 +235,8 @@ export function isTypingInField(e: KeyboardEvent): boolean {
 }
 
 export function pinCoords(pin: ActivePin): { x: number; y: number } {
-  const rect = pin.el.getBoundingClientRect();
-  if (rect.width === 0 && rect.height === 0) {
+  const rect = pin.el?.getBoundingClientRect();
+  if (!rect || (rect.width === 0 && rect.height === 0)) {
     return {
       x: clamp(pin.context.boundingBox.x + 16, 16, window.innerWidth - 16),
       y: clamp(pin.context.boundingBox.y + 16, 16, window.innerHeight - 16),
@@ -316,12 +331,6 @@ export function renderHoverElements(
   hoverTag.classList.add("visible");
 }
 
-export const ICON_LOGO = `<svg class="launcher-logo" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5.8 8.79A5 5 0 0 1 8.79 5.8M2.04 7.42A9 9 0 0 1 7.42 2.04" stroke="#60a5fa" stroke-width="2.25" stroke-linecap="round"/><path d="M10.5 10.5L22 14.8L16.9 16.9L14.8 22Z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>`;
-export const ICON_PAUSE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><line x1="9" y1="6" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="18"/></svg>`;
-export const ICON_PICK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>`;
-export const ICON_EYE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>`;
-export const ICON_EYE_OFF = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M10.7 5.1A11 11 0 0 1 12 5c6.4 0 10 7 10 7a13.2 13.2 0 0 1-1.7 2.7"/><path d="M6.6 6.6C4 8.4 2 12 2 12s3.6 7 10 7a9.8 9.8 0 0 0 5.4-1.6"/><line x1="2" y1="2" x2="22" y2="22"/></svg>`;
-
 export function createOverlayDom(
   modEnterLabel: string,
   activateKeyLabel: string,
@@ -334,7 +343,7 @@ export function createOverlayDom(
   const shadow = host.attachShadow({ mode: shadowMode });
 
   shadow.innerHTML = `
-    <style>${OVERLAY_CSS}\n${CHANNEL_PICKER_CSS}\n${TOOLBAR_POSITION_CSS}</style>
+    <style>${OVERLAY_CSS}\n${CHANNEL_PICKER_CSS}\n${TOOLBAR_POSITION_CSS}\n${NOTES_PANEL_CSS}</style>
     <div class="hover-box" id="hoverBox"></div>
     <div class="hover-tag" id="hoverTag"></div>
     <div class="pins-layer" id="pinsLayer"></div>
@@ -356,6 +365,8 @@ export function createOverlayDom(
       </div>
     </div>
     <div class="capsule-wrap" id="capsuleWrap">
+      <div class="notes-panel" id="notesPanel" role="dialog" aria-label="agentcue notes and status"></div>
+      <div class="undo-toast" id="undoToast"></div>
       <div class="toolbar-stage">
         <button class="launcher" id="launcherBtn" title="Activate agentcue (${activateKeyLabel})">
           <span class="status-dot offline" id="launcherDot"></span>
@@ -376,6 +387,10 @@ export function createOverlayDom(
               </svg>
             </div>
             <button class="tool-btn" id="pickBtn" data-tip="Pick Mode · P">${ICON_PAUSE}</button>
+            <button class="tool-btn notes-btn" id="notesBtn" data-tip="Notes & Status">
+              ${ICON_NOTES}
+              <span class="notes-btn-count" id="notesBtnCount"></span>
+            </button>
             <button class="tool-btn" id="hideBtn" data-tip="Hide Pins · H" disabled>${ICON_EYE}</button>
             <button class="tool-btn copy-btn" id="copyBtn" data-tip="Copy Markdown · C" disabled>
               <svg class="icon-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -438,6 +453,10 @@ export function createOverlayDom(
     launcherText: $<HTMLSpanElement>("launcherText"),
     launcherCount: $<HTMLSpanElement>("launcherCount"),
     capsuleWrap: $<HTMLDivElement>("capsuleWrap"),
+    notesPanel: $<HTMLDivElement>("notesPanel"),
+    undoToast: $<HTMLDivElement>("undoToast"),
+    notesBtn: $<HTMLButtonElement>("notesBtn"),
+    notesBtnCount: $<HTMLSpanElement>("notesBtnCount"),
     dragGrip: $<HTMLDivElement>("dragGrip"),
     capsule: $<HTMLDivElement>("capsule"),
     statusPill: $<HTMLButtonElement>("statusPill"),

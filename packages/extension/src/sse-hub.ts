@@ -8,6 +8,8 @@ import {
   buildBridgeAuthHeaders,
   consumeSseResponse,
   DEFAULT_EXTENSION_SETTINGS,
+  DEFAULT_SSE_HEARTBEAT_TIMEOUT_MS,
+  fetchBridgeState,
   normalizeSettings,
   STORAGE_SETTINGS_KEY,
   type ExtensionSettings,
@@ -70,16 +72,31 @@ export async function maybeNotifyCueFinished(cue: StoredCue): Promise<void> {
   }
 }
 
+export interface SharedSseHubOptions {
+  heartbeatTimeoutMs?: number;
+  retryDelayMs?: number;
+  verifyStaleAfterMs?: number;
+}
+
 export function createSharedSseHub(
-  loadSettings: () => Promise<ExtensionSettings>
+  loadSettings: () => Promise<ExtensionSettings>,
+  options?: SharedSseHubOptions
 ) {
+  const heartbeatTimeoutMs =
+    options?.heartbeatTimeoutMs ?? DEFAULT_SSE_HEARTBEAT_TIMEOUT_MS;
+  const retryDelayMs = options?.retryDelayMs ?? 2500;
+  const verifyStaleAfterMs = options?.verifyStaleAfterMs ?? 10_000;
+
   const ports = new Set<chrome.runtime.Port>();
   let abortController: AbortController | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
   let streamOpen = false;
+  let lastActivityAt = 0;
   let openOrigin = DEFAULT_EXTENSION_SETTINGS.bridgeOrigin;
   let lastStateEvent: ServerEvent | null = null;
   let connectGeneration = 0;
+  let verifying = false;
 
   const postToPort = (port: chrome.runtime.Port, msg: SsePortMessage) => {
     try {
@@ -93,7 +110,15 @@ export function createSharedSseHub(
     for (const port of [...ports]) postToPort(port, msg);
   };
 
+  const clearHeartbeatTimer = () => {
+    if (heartbeatTimer) {
+      clearTimeout(heartbeatTimer);
+      heartbeatTimer = null;
+    }
+  };
+
   const stopUpstream = () => {
+    clearHeartbeatTimer();
     if (retryTimer) {
       clearTimeout(retryTimer);
       retryTimer = null;
@@ -113,9 +138,32 @@ export function createSharedSseHub(
   };
 
   const scheduleRetry = (g: number) => {
+    if (retryTimer) clearTimeout(retryTimer);
     retryTimer = setTimeout(() => {
+      retryTimer = null;
       if (isCurrentAttempt(g) && ports.size > 0) void connectLoop();
-    }, 2500);
+    }, retryDelayMs);
+  };
+
+  const resetHeartbeatWatchdog = (
+    generation: number,
+    controller: AbortController
+  ) => {
+    lastActivityAt = Date.now();
+    clearHeartbeatTimer();
+    if (heartbeatTimeoutMs <= 0) return;
+    heartbeatTimer = setTimeout(() => {
+      heartbeatTimer = null;
+      if (!isCurrentAttempt(generation) || ports.size === 0) return;
+      streamOpen = false;
+      try {
+        controller.abort();
+      } catch {
+        // ignore abort errors
+      }
+      broadcast({ type: "sse:error" });
+      if (ports.size > 0) void connectLoop();
+    }, heartbeatTimeoutMs);
   };
 
   const handleServerEvent = (event: ServerEvent) => {
@@ -169,18 +217,30 @@ export function createSharedSseHub(
 
       streamOpen = true;
       openOrigin = bridgeOrigin;
+      resetHeartbeatWatchdog(generation, controller);
       broadcast({ type: "sse:open", bridgeOrigin });
 
       if (settings.autoSyncOffline) {
         void syncOfflineQueue(bridgeOrigin, bridgeToken);
       }
 
-      await consumeSseResponse(res.body, (event) => {
-        if (!isCurrentAttempt(generation)) return;
-        handleServerEvent(event);
-        broadcast({ type: "sse:event", event });
-      });
+      await consumeSseResponse(
+        res.body,
+        (event) => {
+          if (!isCurrentAttempt(generation)) return;
+          handleServerEvent(event);
+          broadcast({ type: "sse:event", event });
+        },
+        {
+          onActivity: () => {
+            if (isCurrentAttempt(generation)) {
+              resetHeartbeatWatchdog(generation, controller);
+            }
+          },
+        }
+      );
 
+      clearHeartbeatTimer();
       if (!isCurrentAttempt(generation)) return;
       streamOpen = false;
       if (ports.size > 0 && !controller.signal.aborted) {
@@ -188,12 +248,52 @@ export function createSharedSseHub(
         scheduleRetry(generation);
       }
     } catch {
+      clearHeartbeatTimer();
       if (!isCurrentAttempt(generation)) return;
       streamOpen = false;
       if (ports.size > 0 && !controller.signal.aborted) {
         broadcast({ type: "sse:error" });
         scheduleRetry(generation);
       }
+    }
+  };
+
+  const verifyConnection = async () => {
+    if (ports.size === 0 || verifying) return;
+    if (!streamOpen) {
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+        void connectLoop();
+      } else if (!abortController) {
+        void connectLoop();
+      }
+      return;
+    }
+    if (Date.now() - lastActivityAt < verifyStaleAfterMs) return;
+    verifying = true;
+    try {
+      const settings = await loadSettings();
+      const health = await fetchBridgeState(
+        settings.bridgeOrigin,
+        settings.bridgeToken
+      );
+      if (!health.ok) {
+        if (ports.size > 0) {
+          streamOpen = false;
+          broadcast({ type: "sse:error" });
+          void connectLoop();
+        }
+      } else {
+        lastActivityAt = Date.now();
+        if (health.state) {
+          const stateEvent: ServerEvent = { type: "state", state: health.state };
+          handleServerEvent(stateEvent);
+          broadcast({ type: "sse:event", event: stateEvent });
+        }
+      }
+    } finally {
+      verifying = false;
     }
   };
 
@@ -228,7 +328,10 @@ export function createSharedSseHub(
         }
       } else if (wasEmpty && !abortController && !retryTimer) {
         void connectLoop();
+      } else if (!abortController && retryTimer) {
+        postToPort(port, { type: "sse:error" });
       }
     },
+    verifyConnection,
   };
 }

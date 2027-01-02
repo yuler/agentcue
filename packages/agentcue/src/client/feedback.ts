@@ -1,10 +1,17 @@
 import type { DaemonState } from "../shared/types.ts";
 
+export type ConnectionStage = "offline" | "no-agent" | "ready" | "working";
+
 export interface StatusView {
+  stage: ConnectionStage;
   dotClass: string;
   label: string;
   statusTip: string;
   compactText: string;
+}
+
+export function hasActiveWatchers(serverState: DaemonState | null): boolean {
+  return (serverState?.watchers?.length ?? 0) > 0;
 }
 
 export function computeStatusView(
@@ -15,35 +22,61 @@ export function computeStatusView(
   if (!connected) {
     const queued = offlineQueueCount > 0 ? ` · ${offlineQueueCount} queued` : "";
     return {
+      stage: "offline",
       dotClass: "status-dot offline",
       label: offlineQueueCount > 0 ? `Solo (${offlineQueueCount})` : "Solo",
-      statusTip: `Daemon offline${queued} · Copy Markdown (C)`,
+      statusTip: `Daemon offline${queued} · Click for Notes & Diagnostics`,
       compactText: offlineQueueCount > 0 ? `${offlineQueueCount} queued` : "",
     };
   }
   const ack = serverState?.acknowledgedCount ?? 0;
   const pending = serverState?.pendingCount ?? 0;
+  const watcherCount = serverState?.watchers?.length ?? 0;
+
   if (ack > 0) {
     const extra = pending > 0 ? ` +${pending}` : "";
     return {
+      stage: "working",
       dotClass: "status-dot running",
       label: `Working (${ack}${extra})`,
-      statusTip: `${ack} Cue(s) in progress${pending > 0 ? `, ${pending} pending` : ""}`,
+      statusTip: `${ack} Cue(s) in progress${pending > 0 ? `, ${pending} pending` : ""} · Click for Notes`,
       compactText: `Working…`,
     };
   }
+
+  if (watcherCount === 0) {
+    if (pending > 0) {
+      return {
+        stage: "no-agent",
+        dotClass: "status-dot warn",
+        label: `${pending} pending`,
+        statusTip: `${pending} Cue(s) waiting · No Agent watching (run npx agentcue watch)`,
+        compactText: `${pending} pending`,
+      };
+    }
+    return {
+      stage: "no-agent",
+      dotClass: "status-dot warn",
+      label: "No Agent",
+      statusTip: "Daemon online, but 0 Agents watching · Run npx agentcue watch",
+      compactText: "No Agent",
+    };
+  }
+
   if (pending > 0) {
     return {
+      stage: "ready",
       dotClass: "status-dot",
       label: `${pending} pending`,
-      statusTip: `${pending} Cue(s) waiting for Agent (MCP / Skill)`,
+      statusTip: `${pending} Cue(s) queued for ${watcherCount} active Agent(s) · Click for Notes`,
       compactText: `${pending} pending`,
     };
   }
   return {
+    stage: "ready",
     dotClass: "status-dot",
     label: "Ready",
-    statusTip: "Connected to local agentcue daemon (MCP / Skill ready)",
+    statusTip: `Connected · ${watcherCount} Agent(s) watching · Click for Notes`,
     compactText: "",
   };
 }

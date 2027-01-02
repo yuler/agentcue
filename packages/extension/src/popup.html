@@ -15,6 +15,7 @@
         --accent-hover: #1d4ed8;
         --ok: #10b981;
         --warn: #f59e0b;
+        --info: #0ea5e9;
         --danger: #ef4444;
       }
       @media (prefers-color-scheme: dark) {
@@ -28,13 +29,11 @@
           --accent-hover: #2563eb;
         }
       }
-      * {
-        box-sizing: border-box;
-      }
+      * { box-sizing: border-box; }
       body {
         margin: 0;
-        padding: 14px;
-        width: 308px;
+        padding: 13px;
+        width: 328px;
         font: 12.5px/1.45 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
         background: var(--bg);
         color: var(--text);
@@ -44,7 +43,7 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-bottom: 12px;
+        margin-bottom: 11px;
       }
       .brand {
         display: flex;
@@ -53,10 +52,7 @@
         font-weight: 600;
         font-size: 13.5px;
       }
-      .brand img {
-        display: block;
-        border-radius: 4px;
-      }
+      .brand img { display: block; border-radius: 4px; }
       .env-badge {
         display: inline-flex;
         align-items: center;
@@ -65,7 +61,6 @@
         font-size: 9.5px;
         font-weight: 700;
         letter-spacing: 0.04em;
-        line-height: 1.4;
         color: var(--text-muted);
         background: var(--bg-subtle);
         border: 1px solid var(--border);
@@ -75,9 +70,7 @@
         background: rgba(245, 158, 11, 0.14);
         border-color: rgba(245, 158, 11, 0.38);
       }
-      .env-badge[hidden] {
-        display: none;
-      }
+      .env-badge[hidden] { display: none; }
       .status-pill {
         display: inline-flex;
         align-items: center;
@@ -85,7 +78,7 @@
         padding: 2px 8px;
         border-radius: 999px;
         font-size: 11px;
-        font-weight: 500;
+        font-weight: 600;
         background: var(--bg-subtle);
         border: 1px solid var(--border);
         color: var(--text-muted);
@@ -100,9 +93,19 @@
         background: var(--ok);
         box-shadow: 0 0 0 2.5px rgba(16, 185, 129, 0.2);
       }
-      .status-pill.offline .status-dot {
+      .status-pill.online { color: var(--ok); }
+      .status-pill.warn .status-dot {
         background: var(--warn);
+        box-shadow: 0 0 0 2.5px rgba(245, 158, 11, 0.22);
       }
+      .status-pill.warn { color: var(--warn); border-color: rgba(245, 158, 11, 0.4); }
+      .status-pill.working .status-dot {
+        background: var(--info);
+        box-shadow: 0 0 0 2.5px rgba(14, 165, 233, 0.22);
+      }
+      .status-pill.working { color: var(--info); }
+      .status-pill.offline .status-dot { background: var(--text-muted); }
+
       .pick-btn {
         width: 100%;
         display: flex;
@@ -110,7 +113,7 @@
         justify-content: space-between;
         gap: 8px;
         padding: 9px 12px;
-        margin-bottom: 10px;
+        margin-bottom: 9px;
         border-radius: 9px;
         border: 1px solid var(--accent);
         background: var(--accent);
@@ -120,17 +123,11 @@
         cursor: pointer;
         transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
       }
-      .pick-btn:hover:not(:disabled) {
-        background: var(--accent-hover);
-        border-color: var(--accent-hover);
-      }
+      .pick-btn:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
       .pick-btn.active {
         background: rgba(16, 185, 129, 0.14);
         border-color: rgba(16, 185, 129, 0.45);
         color: var(--ok);
-      }
-      .pick-btn.active:hover:not(:disabled) {
-        background: rgba(16, 185, 129, 0.22);
       }
       .pick-btn:disabled {
         background: var(--bg-subtle);
@@ -139,38 +136,18 @@
         cursor: not-allowed;
         opacity: 0.7;
       }
-      .pick-btn[hidden] {
-        display: none;
-      }
-      .pick-btn-left {
-        display: inline-flex;
-        align-items: center;
-        gap: 7px;
-      }
-      .pick-dot {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        background: currentColor;
-        opacity: 0.85;
-      }
+      .pick-btn[hidden] { display: none; }
+      .pick-btn-left { display: inline-flex; align-items: center; gap: 7px; }
+      .pick-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: 0.85; }
       .kbd {
         font: 10.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
         padding: 3px 6px;
         border-radius: 5px;
         background: rgba(255, 255, 255, 0.18);
       }
-      .pick-btn.active .kbd,
-      .pick-btn:disabled .kbd {
-        background: rgba(128, 128, 128, 0.16);
-      }
-      .ext-state-block {
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        margin-bottom: 10px;
-      }
-      .ext-state-row {
+      .pick-btn.active .kbd, .pick-btn:disabled .kbd { background: rgba(128, 128, 128, 0.16); }
+
+      .row-card {
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -179,169 +156,228 @@
         border-radius: 8px;
         background: var(--bg-subtle);
         border: 1px solid var(--border);
-        cursor: pointer;
+        font-size: 12px;
+        font-weight: 500;
         user-select: none;
       }
-      .ext-state-row[hidden] {
-        display: none;
-      }
-      .ext-state-row.locked {
-        cursor: not-allowed;
-        opacity: 0.65;
-      }
-      .ext-state-info {
+      .row-card.clickable { cursor: pointer; }
+      .row-card[hidden] { display: none; }
+      .row-card.locked { cursor: not-allowed; opacity: 0.65; }
+      .row-info {
         display: flex;
         align-items: center;
         gap: 6px;
         min-width: 0;
-        font-size: 12px;
-        font-weight: 500;
-        color: var(--text);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
-      .ext-state-dot {
-        width: 7px;
-        height: 7px;
-        border-radius: 50%;
-        flex-shrink: 0;
-        background: var(--ok);
-      }
-      .ext-state-row.disabled .ext-state-dot {
-        background: var(--text-muted);
-      }
-      .ext-state-row.disabled .ext-state-info {
-        color: var(--text-muted);
-      }
-      .switch {
-        position: relative;
-        display: inline-flex;
-        align-items: center;
-        flex-shrink: 0;
-      }
-      .switch input {
-        position: absolute;
-        opacity: 0;
-        width: 0;
-        height: 0;
-      }
-      .switch-track {
-        width: 34px;
-        height: 20px;
+      .row-dot { width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; background: var(--ok); }
+      .row-card.disabled .row-dot { background: var(--text-muted); }
+      .row-card.disabled .row-info { color: var(--text-muted); }
+      .site-block { margin-bottom: 9px; display: flex; flex-direction: column; gap: 6px; }
+      .site-auto-pill {
+        font-size: 10.5px;
+        font-weight: 600;
+        padding: 2px 7px;
         border-radius: 999px;
-        background: var(--border);
-        transition: background 150ms ease;
-        position: relative;
+        color: var(--ok);
+        background: rgba(16, 185, 129, 0.14);
+      }
+
+      .switch { position: relative; display: inline-flex; align-items: center; flex-shrink: 0; }
+      .switch input { position: absolute; opacity: 0; width: 0; height: 0; }
+      .switch-track {
+        width: 34px; height: 20px; border-radius: 999px; background: var(--border);
+        transition: background 150ms ease; position: relative;
       }
       .switch-track::after {
-        content: "";
-        position: absolute;
-        top: 2px;
-        left: 2px;
-        width: 16px;
-        height: 16px;
-        border-radius: 50%;
-        background: #ffffff;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+        content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
+        border-radius: 50%; background: #ffffff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
         transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
       }
-      .switch input:checked + .switch-track {
-        background: var(--ok);
-      }
-      .switch input:checked + .switch-track::after {
-        transform: translateX(14px);
-      }
-      .switch input:focus-visible + .switch-track {
-        outline: 2px solid var(--accent);
-        outline-offset: 2px;
-      }
-      .switch input:disabled + .switch-track {
-        background: var(--border);
-        opacity: 0.65;
-      }
-      .conflict-tip {
-        margin-top: 5px;
-        padding: 0 2px;
-        font-size: 11px;
-        line-height: 1.4;
-        color: var(--text-muted);
-      }
-      .conflict-tip[hidden] {
-        display: none;
-      }
+      .switch input:checked + .switch-track { background: var(--ok); }
+      .switch input:checked + .switch-track::after { transform: translateX(14px); }
+      .switch input:disabled + .switch-track { background: var(--border); opacity: 0.65; }
+
+      .conflict-tip { padding: 0 2px; font-size: 11px; color: var(--text-muted); }
+      .conflict-tip[hidden] { display: none; }
+
       .bridge-meta {
         padding: 8px 10px;
-        margin-bottom: 12px;
+        margin-bottom: 10px;
         border-radius: 8px;
         background: var(--bg-subtle);
         border: 1px solid var(--border);
         font-size: 11px;
         color: var(--text-muted);
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        word-break: break-all;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
       }
-      .bridge-meta strong {
+      .bridge-meta.warn {
+        border-color: rgba(245, 158, 11, 0.45);
+        background: rgba(245, 158, 11, 0.09);
+      }
+      .bridge-meta strong { color: var(--text); font-weight: 600; }
+      .cmd-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+      .cmd-code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 10.5px;
+        padding: 2px 6px;
+        border-radius: 5px;
+        background: rgba(128, 128, 128, 0.14);
         color: var(--text);
+      }
+
+      .section-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 0 0 6px;
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--text-muted);
+      }
+      .section-count:empty { display: none; }
+      .section-count {
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: rgba(59, 130, 246, 0.16);
+        color: var(--accent);
+        font-size: 10px;
+      }
+      .notes-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 205px;
+        overflow-y: auto;
+        margin-bottom: 10px;
+      }
+      .notes-empty {
+        padding: 10px;
+        border-radius: 8px;
+        border: 1px dashed var(--border);
+        text-align: center;
+        font-size: 11px;
+        color: var(--text-muted);
+      }
+      .note-item {
+        padding: 8px 9px;
+        border-radius: 8px;
+        background: var(--bg-subtle);
+        border: 1px solid var(--border);
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .note-item-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+      .note-url-btn {
+        border: none;
+        background: transparent;
+        padding: 0;
+        color: var(--text);
+        font: 600 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+        cursor: pointer;
+        text-align: left;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        min-width: 0;
+      }
+      .note-url-btn:hover { color: var(--accent); text-decoration: underline; }
+      .note-badges { display: inline-flex; gap: 4px; flex-shrink: 0; }
+      .mini-pill {
+        font-size: 9.5px;
+        font-weight: 700;
+        padding: 1px 5px;
+        border-radius: 999px;
+      }
+      .mini-pill.draft { background: rgba(59, 130, 246, 0.16); color: var(--accent); }
+      .mini-pill.pending { background: rgba(245, 158, 11, 0.18); color: var(--warn); }
+      .mini-pill.working { background: rgba(14, 165, 233, 0.18); color: var(--info); }
+      .note-preview {
+        font-size: 11.5px;
+        color: var(--text-muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .note-actions { display: flex; justify-content: flex-end; gap: 5px; }
+      .mini-btn {
+        padding: 3px 7px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--bg);
+        color: var(--text);
+        font-size: 10.5px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .mini-btn:hover { border-color: var(--text-muted); }
+      .mini-btn.danger { color: var(--danger); border-color: rgba(239, 68, 68, 0.35); }
+
+      details.settings-box {
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        background: var(--bg-subtle);
+        padding: 7px 9px;
+      }
+      details.settings-box summary {
+        cursor: pointer;
+        font-size: 11.5px;
         font-weight: 600;
+        color: var(--text-muted);
+        list-style: none;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      details.settings-box summary::-webkit-details-marker { display: none; }
+      details.settings-box summary::after { content: "▾"; font-size: 10px; }
+      details.settings-box[open] summary::after { content: "▴"; }
+      .settings-body {
+        margin-top: 9px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
       }
       .field-label {
         display: block;
         font-weight: 600;
-        font-size: 11px;
+        font-size: 10.5px;
         color: var(--text-muted);
-        margin-bottom: 5px;
+        margin-bottom: 4px;
         text-transform: uppercase;
         letter-spacing: 0.03em;
       }
-      .input-row {
-        display: flex;
-        gap: 5px;
+      .input-row { display: flex; gap: 5px; }
+      input[type="text"], input[type="password"] {
+        flex: 1; min-width: 0; padding: 6px 8px; border-radius: 7px;
+        border: 1px solid var(--border); background: var(--bg); color: var(--text);
+        font: 11.5px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace; outline: none;
       }
-      input[type="text"],
-      input[type="password"] {
-        flex: 1;
-        min-width: 0;
-        padding: 6px 8px;
-        border-radius: 7px;
-        border: 1px solid var(--border);
-        background: var(--bg-subtle);
-        color: var(--text);
-        font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
-        outline: none;
-      }
-      input[type="text"]:focus,
-      input[type="password"]:focus {
-        border-color: var(--accent);
-      }
-      .token-label {
-        margin-top: 8px;
-      }
+      input[type="text"]:focus, input[type="password"]:focus { border-color: var(--accent); }
       .btn {
-        padding: 6px 9px;
-        border-radius: 7px;
-        border: 1px solid var(--border);
-        background: var(--bg-subtle);
-        color: var(--text);
-        font-size: 11.5px;
-        font-weight: 500;
-        cursor: pointer;
-        flex-shrink: 0;
+        padding: 6px 9px; border-radius: 7px; border: 1px solid var(--border);
+        background: var(--bg); color: var(--text); font-size: 11.5px; font-weight: 500;
+        cursor: pointer; flex-shrink: 0;
       }
-      .btn:hover {
-        border-color: var(--text-muted);
-      }
-      .btn.save {
-        background: var(--accent);
-        border-color: var(--accent);
-        color: #ffffff;
-      }
-      .btn.save:hover {
-        background: var(--accent-hover);
-        border-color: var(--accent-hover);
-      }
-      .btn.saved {
-        background: var(--ok);
-        border-color: var(--ok);
-        color: #052e16;
-      }
+      .btn.save { background: var(--accent); border-color: var(--accent); color: #fff; }
+      .btn.saved { background: var(--ok); border-color: var(--ok); color: #052e16; }
     </style>
   </head>
   <body>
@@ -365,49 +401,20 @@
       <span class="kbd" id="shortcut-kbd">Ctrl+Shift+F</span>
     </button>
 
-    <div class="ext-state-block">
-      <label class="ext-state-row" id="ext-state-row" for="toggle-enabled-switch">
-        <div class="ext-state-info">
-          <span class="ext-state-dot"></span>
-          <span id="ext-state-text">Extension enabled</span>
+    <div class="site-block">
+      <div class="row-card" id="localhost-site-row" hidden>
+        <div class="row-info">
+          <span class="row-dot"></span>
+          <span id="localhost-site-label">localhost</span>
+        </div>
+        <span class="site-auto-pill">Auto</span>
+      </div>
+      <label class="row-card clickable" id="site-allow-row" for="toggle-site-switch" hidden>
+        <div class="row-info">
+          <span id="site-allow-label">Always enable on this site</span>
         </div>
         <span class="switch">
-          <input
-            type="checkbox"
-            role="switch"
-            id="toggle-enabled-switch"
-            checked
-            aria-label="Enable agentcue extension"
-          />
-          <span class="switch-track"></span>
-        </span>
-      </label>
-      <label class="ext-state-row" id="floating-bar-row" for="toggle-floating-switch">
-        <div class="ext-state-info">
-          <span>Show floating bar</span>
-        </div>
-        <span class="switch">
-          <input
-            type="checkbox"
-            role="switch"
-            id="toggle-floating-switch"
-            checked
-            aria-label="Show floating launcher bar on pages"
-          />
-          <span class="switch-track"></span>
-        </span>
-      </label>
-      <label class="ext-state-row" id="auto-sync-row" for="toggle-autosync-switch">
-        <div class="ext-state-info">
-          <span>Auto-sync offline Cues</span>
-        </div>
-        <span class="switch">
-          <input
-            type="checkbox"
-            role="switch"
-            id="toggle-autosync-switch"
-            aria-label="Automatically sync offline Cues when daemon connects"
-          />
+          <input type="checkbox" role="switch" id="toggle-site-switch" aria-label="Always enable agentcue on this site" />
           <span class="switch-track"></span>
         </span>
       </label>
@@ -416,28 +423,55 @@
 
     <div class="bridge-meta" id="bridge-details">Checking local daemon…</div>
 
-    <label class="field-label" for="bridge-origin">Local Daemon URL</label>
-    <div class="input-row">
-      <input
-        type="text"
-        id="bridge-origin"
-        placeholder="http://localhost:4318"
-        spellcheck="false"
-      />
-      <button type="button" class="btn" id="reset-origin-btn" title="Reset to default">Reset</button>
-      <button type="button" class="btn save" id="save-btn">Save</button>
+    <div class="section-head">
+      <span>Notes &amp; Pending Cues</span>
+      <span class="section-count" id="notes-total-count"></span>
     </div>
+    <div class="notes-list" id="notes-overview-list"></div>
 
-    <label class="field-label token-label" for="bridge-token">Bridge Token (Optional)</label>
-    <div class="input-row">
-      <input
-        type="password"
-        id="bridge-token"
-        placeholder="Optional --token secret"
-        spellcheck="false"
-        autocomplete="off"
-      />
-    </div>
+    <details class="settings-box" id="settings-details">
+      <summary>Settings</summary>
+      <div class="settings-body">
+        <label class="row-card clickable" id="ext-state-row" for="toggle-enabled-switch">
+          <div class="row-info">
+            <span class="row-dot"></span>
+            <span id="ext-state-text">Extension enabled</span>
+          </div>
+          <span class="switch">
+            <input type="checkbox" role="switch" id="toggle-enabled-switch" checked aria-label="Enable agentcue extension" />
+            <span class="switch-track"></span>
+          </span>
+        </label>
+        <label class="row-card clickable" id="floating-bar-row" for="toggle-floating-switch">
+          <div class="row-info"><span>Show floating bar</span></div>
+          <span class="switch">
+            <input type="checkbox" role="switch" id="toggle-floating-switch" checked aria-label="Show floating launcher bar on pages" />
+            <span class="switch-track"></span>
+          </span>
+        </label>
+        <label class="row-card clickable" id="auto-sync-row" for="toggle-autosync-switch">
+          <div class="row-info"><span>Auto-sync offline Cues</span></div>
+          <span class="switch">
+            <input type="checkbox" role="switch" id="toggle-autosync-switch" aria-label="Automatically sync offline Cues when daemon connects" />
+            <span class="switch-track"></span>
+          </span>
+        </label>
+        <div>
+          <label class="field-label" for="bridge-origin">Local Daemon URL</label>
+          <div class="input-row">
+            <input type="text" id="bridge-origin" placeholder="http://localhost:4318" spellcheck="false" />
+            <button type="button" class="btn" id="reset-origin-btn" title="Reset to default">Reset</button>
+            <button type="button" class="btn save" id="save-btn">Save</button>
+          </div>
+        </div>
+        <div>
+          <label class="field-label" for="bridge-token">Bridge Token (Optional)</label>
+          <div class="input-row">
+            <input type="password" id="bridge-token" placeholder="Optional --token secret" spellcheck="false" autocomplete="off" />
+          </div>
+        </div>
+      </div>
+    </details>
 
     <script type="module" src="./popup.js"></script>
   </body>

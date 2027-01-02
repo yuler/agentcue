@@ -8,6 +8,23 @@ import {
 } from "../src/protocol.ts";
 import { createExtensionHarness, makeEvent } from "./mock-extension-dom.ts";
 
+const sampleOnlineStateWithWatcher = {
+  version: "0.0.1",
+  port: 4318,
+  sessions: [],
+  watchers: [
+    {
+      id: "w_1",
+      channel: "agentcue",
+      label: "agentcue",
+      connectedAt: Date.now(),
+    },
+  ],
+  cues: [],
+  pendingCount: 0,
+  acknowledgedCount: 0,
+};
+
 const forgedCuePayload: CuePayload = {
   pageUrl: "https://untrusted.example.com/attack",
   pageTitle: "Untrusted Page",
@@ -29,9 +46,9 @@ const forgedCuePayload: CuePayload = {
 };
 
 describe("@agentcue/extension P1 security boundary, solo queue & UX lifecycle", () => {
-  it("shows floating bar by default, toggles floating bar live, syncs active icon, and fully unmounts on disable", async () => {
+  it("shows floating bar by default on localhost, toggles floating bar live, syncs active icon, and fully unmounts on disable", async () => {
     const h = await createExtensionHarness({
-      tabUrl: "https://github.com/yuler/agentcue",
+      tabUrl: "http://localhost:5173/dashboard",
     });
 
     try {
@@ -139,6 +156,9 @@ describe("@agentcue/extension P1 security boundary, solo queue & UX lifecycle", 
         enabled: true,
         showFloatingBar: true,
         autoSyncOffline: false,
+        isLocalhost: true,
+        siteAllowed: true,
+        pageOrigin: "http://localhost:5173",
       });
 
       const toggleRes = (await h.toggleViaPopup()) as {
@@ -166,6 +186,10 @@ describe("@agentcue/extension P1 security boundary, solo queue & UX lifecycle", 
       h.getActivePort()?.postMessage({
         type: "sse:open",
         bridgeOrigin: "http://localhost:4318",
+      });
+      h.getActivePort()?.postMessage({
+        type: "sse:event",
+        event: { type: "state", state: sampleOnlineStateWithWatcher },
       });
 
       h.win.dispatchEvent(
@@ -267,13 +291,14 @@ describe("@agentcue/extension P1 security boundary, solo queue & UX lifecycle", 
 
       popInput.value = "Make the Upgrade CTA pill rounded-full";
 
-      // Primary action while offline -> copies Markdown, clears pins, flashes Copied
+      // Primary action while offline -> copies Markdown WITHOUT clearing pins, flashes Copied
       popSend.dispatchEvent(makeEvent("click", { isTrusted: true }));
       await new Promise((r) => setTimeout(r, 25));
       assert.equal(h.copiedTexts.length, 1);
       assert.match(h.copiedTexts[0], /Make the Upgrade CTA pill rounded-full/);
       assert.equal(copyBtn.classList.contains("copied"), true);
       assert.equal(h.postedCues.length, 0);
+      assert.equal(copyBtn.disabled, false, "Copy must preserve draft pins");
 
       // Connect daemon with stored bridgeToken -> Send reappears and Sync flushes pre-queued item
       h.setBridgeOnline(true);
@@ -289,6 +314,10 @@ describe("@agentcue/extension P1 security boundary, solo queue & UX lifecycle", 
       h.getActivePort()?.postMessage({
         type: "sse:open",
         bridgeOrigin: "http://localhost:4318",
+      });
+      h.getActivePort()?.postMessage({
+        type: "sse:event",
+        event: { type: "state", state: sampleOnlineStateWithWatcher },
       });
       await new Promise((r) => setTimeout(r, 15));
       assert.equal(sendBtn.hidden, false);
@@ -358,6 +387,10 @@ describe("@agentcue/extension P1 security boundary, solo queue & UX lifecycle", 
       h.getActivePort()?.postMessage({
         type: "sse:open",
         bridgeOrigin: "http://localhost:4318",
+      });
+      h.getActivePort()?.postMessage({
+        type: "sse:event",
+        event: { type: "state", state: sampleOnlineStateWithWatcher },
       });
 
       h.win.dispatchEvent(

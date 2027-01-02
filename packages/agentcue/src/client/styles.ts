@@ -298,7 +298,7 @@ export const OVERLAY_CSS = `
 }
 .capsule.expanded {
   pointer-events: auto;
-  max-width: 500px; opacity: 1; visibility: visible;
+  max-width: 580px; opacity: 1; visibility: visible;
   transform: scaleX(1) scaleY(1);
   transition:
     max-width 300ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -319,7 +319,8 @@ export const OVERLAY_CSS = `
 .status-dot {
   width: 6px; height: 6px; border-radius: 999px; background: #10b981; flex-shrink: 0;
 }
-.status-dot.offline { background: #f59e0b; }
+.status-dot.offline { background: #94a3b8; }
+.status-dot.warn { background: #f59e0b; box-shadow: 0 0 0 2.5px rgba(245, 158, 11, 0.25); }
 .status-dot.running { background: #38bdf8; animation: pulse 1s ease-in-out infinite; }
 .status-dot.error { background: #ef4444; }
 @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.45; transform: scale(0.82); } }
@@ -389,6 +390,10 @@ export const OVERLAY_CSS = `
   background: #10b981; color: #052e16;
 }
 .tool-btn.send-btn:hover:not(:disabled) { background: #34d399; }
+.tool-btn.send-btn.warn-agent:not(:disabled) {
+  background: #f59e0b; color: #1c1917;
+}
+.tool-btn.send-btn.warn-agent:hover:not(:disabled) { background: #fbbf24; }
 .send-icon-wrap {
   position: relative; width: 15px; height: 15px; flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;

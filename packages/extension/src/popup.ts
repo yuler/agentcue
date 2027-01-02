@@ -1,36 +1,58 @@
+// Cross-tab Notes overview renderer lives in ./popup-notes.ts
+import { computeStatusView } from "../../agentcue/src/client/feedback.ts";
+import {
+  applyServerEvent,
+  type PageDraftRecord,
+} from "../../agentcue/src/client/transport.ts";
+import type { DaemonState, StoredCue } from "../../agentcue/src/shared/types.ts";
+import { renderPopupNotesOverview } from "./popup-notes.ts";
 import {
   DEFAULT_BRIDGE_ORIGIN,
   DEFAULT_EXTENSION_SETTINGS,
   normalizeBridgeOrigin,
   normalizeBridgeToken,
   normalizeSettings,
+  SSE_PORT_NAME,
+  STORAGE_DRAFTS_KEY,
+  STORAGE_OFFLINE_QUEUE_KEY,
   STORAGE_SETTINGS_KEY,
+  type AllNotesResult,
   type BridgeHealthResult,
   type EmbeddedSdkSource,
+  type SsePortMessage,
   type TabStateResult,
   type TabToggleResult,
 } from "./protocol.ts";
 
-const brandName = document.getElementById("brand-name") as HTMLSpanElement;
-const envBadge = document.getElementById("env-badge") as HTMLSpanElement;
-const toggleBtn = document.getElementById("toggle-pick-btn") as HTMLButtonElement;
-const toggleLabel = document.getElementById("toggle-pick-label") as HTMLSpanElement;
-const shortcutKbd = document.getElementById("shortcut-kbd") as HTMLSpanElement;
-const extStateRow = document.getElementById("ext-state-row") as HTMLLabelElement;
-const extStateText = document.getElementById("ext-state-text") as HTMLSpanElement;
-const toggleEnabledSwitch = document.getElementById("toggle-enabled-switch") as HTMLInputElement;
-const floatingBarRow = document.getElementById("floating-bar-row") as HTMLLabelElement;
-const toggleFloatingSwitch = document.getElementById("toggle-floating-switch") as HTMLInputElement;
-const autoSyncRow = document.getElementById("auto-sync-row") as HTMLLabelElement;
-const toggleAutoSyncSwitch = document.getElementById("toggle-autosync-switch") as HTMLInputElement;
-const conflictTip = document.getElementById("conflict-tip") as HTMLDivElement;
-const originInput = document.getElementById("bridge-origin") as HTMLInputElement;
-const tokenInput = document.getElementById("bridge-token") as HTMLInputElement;
-const resetBtn = document.getElementById("reset-origin-btn") as HTMLButtonElement;
-const saveBtn = document.getElementById("save-btn") as HTMLButtonElement;
-const statusPill = document.getElementById("bridge-status-pill") as HTMLDivElement;
-const statusText = document.getElementById("bridge-status-text") as HTMLSpanElement;
-const detailsEl = document.getElementById("bridge-details") as HTMLDivElement;
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+
+const brandName = $<HTMLSpanElement>("brand-name");
+const envBadge = $<HTMLSpanElement>("env-badge");
+const toggleBtn = $<HTMLButtonElement>("toggle-pick-btn");
+const toggleLabel = $<HTMLSpanElement>("toggle-pick-label");
+const shortcutKbd = $<HTMLSpanElement>("shortcut-kbd");
+const localhostSiteRow = $<HTMLDivElement>("localhost-site-row");
+const localhostSiteLabel = $<HTMLSpanElement>("localhost-site-label");
+const siteAllowRow = $<HTMLLabelElement>("site-allow-row");
+const siteAllowLabel = $<HTMLSpanElement>("site-allow-label");
+const toggleSiteSwitch = $<HTMLInputElement>("toggle-site-switch");
+const extStateRow = $<HTMLLabelElement>("ext-state-row");
+const extStateText = $<HTMLSpanElement>("ext-state-text");
+const toggleEnabledSwitch = $<HTMLInputElement>("toggle-enabled-switch");
+const floatingBarRow = $<HTMLLabelElement>("floating-bar-row");
+const toggleFloatingSwitch = $<HTMLInputElement>("toggle-floating-switch");
+const autoSyncRow = $<HTMLLabelElement>("auto-sync-row");
+const toggleAutoSyncSwitch = $<HTMLInputElement>("toggle-autosync-switch");
+const conflictTip = $<HTMLDivElement>("conflict-tip");
+const originInput = $<HTMLInputElement>("bridge-origin");
+const tokenInput = $<HTMLInputElement>("bridge-token");
+const resetBtn = $<HTMLButtonElement>("reset-origin-btn");
+const saveBtn = $<HTMLButtonElement>("save-btn");
+const statusPill = $<HTMLDivElement>("bridge-status-pill");
+const statusText = $<HTMLSpanElement>("bridge-status-text");
+const detailsEl = $<HTMLDivElement>("bridge-details");
+const notesListEl = $<HTMLDivElement>("notes-overview-list");
+const notesTotalCountEl = $<HTMLSpanElement>("notes-total-count");
 
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 shortcutKbd.textContent = isMac ? "⌘⇧F" : "Ctrl+Shift+F";
@@ -51,10 +73,17 @@ if (manifest?.version) {
 
 let currentTabId: number | null = null;
 let currentTabUrl: string | undefined;
+let currentPageOrigin: string | undefined;
 let currentEnabled = true;
 let currentShowFloatingBar = true;
 let currentAutoSyncOffline = false;
 let isConflictLocked = false;
+
+let bridgeConnected = false;
+let bridgeState: DaemonState | null = null;
+let liveCues: StoredCue[] = [];
+let allDrafts: PageDraftRecord[] = [];
+let offlineCount = 0;
 
 function formatEmbeddedSource(source?: EmbeddedSdkSource): string {
   if (source === "vite") return "agentcue/vite";
@@ -62,21 +91,131 @@ function formatEmbeddedSource(source?: EmbeddedSdkSource): string {
   return "embedded agentcue";
 }
 
-function renderBridgeDetails(lines: Array<[label: string, value: string]>) {
-  detailsEl.textContent = "";
-  lines.forEach(([label, value], idx) => {
-    if (idx > 0) detailsEl.appendChild(document.createElement("br"));
-    const strong = document.createElement("strong");
-    strong.textContent = label;
-    detailsEl.appendChild(strong);
-    detailsEl.appendChild(document.createTextNode(value));
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function appendCopyCmdRow(parent: HTMLElement, command: string) {
+  const row = document.createElement("div");
+  row.className = "cmd-row";
+  const code = document.createElement("code");
+  code.className = "cmd-code";
+  code.textContent = command;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "mini-btn";
+  btn.textContent = "Copy";
+  btn.addEventListener("click", () => {
+    void copyText(command).then((ok) => {
+      if (!ok) return;
+      btn.textContent = "Copied ✓";
+      setTimeout(() => {
+        btn.textContent = "Copy";
+      }, 1100);
+    });
   });
+  row.appendChild(code);
+  row.appendChild(btn);
+  parent.appendChild(row);
+}
+
+function renderBridgeView() {
+  const view = computeStatusView(bridgeConnected, bridgeState, offlineCount);
+  statusText.textContent = view.label;
+  if (view.stage === "ready") statusPill.className = "status-pill online";
+  else if (view.stage === "working") statusPill.className = "status-pill working";
+  else if (view.stage === "no-agent") statusPill.className = "status-pill warn";
+  else statusPill.className = "status-pill offline";
+
+  detailsEl.classList.toggle("warn", view.stage === "no-agent");
+  detailsEl.textContent = "";
+
+  if (!bridgeConnected || !bridgeState) {
+    const line = document.createElement("div");
+    line.textContent =
+      offlineCount > 0
+        ? `Daemon offline · ${offlineCount} queued Cue(s) ready when online.`
+        : "Local daemon offline. Drafts stay saved locally; Copy works anytime.";
+    detailsEl.appendChild(line);
+    appendCopyCmdRow(detailsEl, "npx agentcue serve");
+    return;
+  }
+
+  const watcherLabels = Array.from(
+    new Set((bridgeState.watchers ?? []).map((w) => w.label || w.channel))
+  );
+  const metaLine = document.createElement("div");
+  const strong = document.createElement("strong");
+  strong.textContent = `Daemon v${bridgeState.version}`;
+  metaLine.appendChild(strong);
+  metaLine.appendChild(
+    document.createTextNode(
+      ` · ${bridgeState.pendingCount} pending · ${bridgeState.acknowledgedCount} working`
+    )
+  );
+  detailsEl.appendChild(metaLine);
+
+  if (watcherLabels.length > 0) {
+    const agentsLine = document.createElement("div");
+    const aStrong = document.createElement("strong");
+    aStrong.textContent = "Agents: ";
+    agentsLine.appendChild(aStrong);
+    agentsLine.appendChild(document.createTextNode(watcherLabels.join(", ")));
+    detailsEl.appendChild(agentsLine);
+  } else {
+    const warnLine = document.createElement("div");
+    warnLine.textContent =
+      "0 Agents watching — Cues will wait in queue until a watcher runs:";
+    detailsEl.appendChild(warnLine);
+    appendCopyCmdRow(detailsEl, "npx agentcue watch");
+  }
+
+  if (offlineCount > 0) {
+    const offLine = document.createElement("div");
+    offLine.textContent = `Offline queue: ${offlineCount} ready to sync`;
+    detailsEl.appendChild(offLine);
+  }
+}
+
+function renderNotesSection() {
+  renderPopupNotesOverview(
+    notesListEl,
+    notesTotalCountEl,
+    allDrafts,
+    liveCues,
+    {
+      onFocusUrl: (url) => {
+        void chrome.runtime
+          .sendMessage({ type: "ext:focus-or-open-url", url })
+          .then(() => window.close());
+      },
+      onCopyText: copyText,
+      onDeleteDraft: async (pageKey) => {
+        await chrome.runtime.sendMessage({
+          type: "ext:delete-page-draft",
+          pageKey,
+        });
+        await loadAllDrafts();
+      },
+      onDeleteCue: async (cueId) => {
+        await chrome.runtime.sendMessage({ type: "ext:delete-cue", cueId });
+        liveCues = liveCues.filter((c) => c.id !== cueId);
+        renderNotesSection();
+      },
+    }
+  );
 }
 
 function renderTabState(state: TabStateResult) {
   currentEnabled = state.enabled;
   currentShowFloatingBar = state.showFloatingBar;
   currentAutoSyncOffline = state.autoSyncOffline;
+  currentPageOrigin = state.pageOrigin;
   isConflictLocked = state.embedded;
 
   const effectiveEnabled = state.enabled && !state.embedded;
@@ -90,6 +229,32 @@ function renderTabState(state: TabStateResult) {
       : state.active
         ? "Stop Picking"
         : "Start Picking";
+  }
+
+  const showSiteControls =
+    effectiveEnabled && state.injectable && Boolean(state.pageOrigin);
+  if (showSiteControls && state.isLocalhost) {
+    localhostSiteRow.hidden = false;
+    siteAllowRow.hidden = true;
+    try {
+      localhostSiteLabel.textContent = new URL(state.pageOrigin!).host;
+    } catch {
+      localhostSiteLabel.textContent = "localhost";
+    }
+  } else if (showSiteControls && state.pageOrigin) {
+    localhostSiteRow.hidden = true;
+    siteAllowRow.hidden = false;
+    let host = state.pageOrigin;
+    try {
+      host = new URL(state.pageOrigin).host;
+    } catch {
+      // keep raw
+    }
+    siteAllowLabel.textContent = `Always enable on ${host}`;
+    toggleSiteSwitch.checked = Boolean(state.siteAllowed);
+  } else {
+    localhostSiteRow.hidden = true;
+    siteAllowRow.hidden = true;
   }
 
   extStateRow.classList.toggle("disabled", !effectiveEnabled);
@@ -113,10 +278,19 @@ function renderTabState(state: TabStateResult) {
   }
 }
 
-async function checkBridgeStatus(bridgeOrigin: string, bridgeToken?: string) {
-  statusPill.className = "status-pill";
-  statusText.textContent = "Checking…";
+async function loadAllDrafts() {
+  try {
+    const res = await chrome.runtime.sendMessage<AllNotesResult>({
+      type: "ext:get-all-notes",
+    });
+    allDrafts = Array.isArray(res?.drafts) ? res.drafts : [];
+  } catch {
+    allDrafts = [];
+  }
+  renderNotesSection();
+}
 
+async function refreshBridgeOnce(bridgeOrigin: string, bridgeToken?: string) {
   try {
     const [res, queueRes] = await Promise.all([
       chrome.runtime.sendMessage<BridgeHealthResult>({
@@ -128,48 +302,55 @@ async function checkBridgeStatus(bridgeOrigin: string, bridgeToken?: string) {
         .sendMessage<{ count: number }>({ type: "ext:get-offline-queue" })
         .catch(() => ({ count: 0 })),
     ]);
-
-    const offlineCount = queueRes?.count ?? 0;
-
+    offlineCount = queueRes?.count ?? 0;
     if (res?.ok && res.state) {
-      statusPill.className = "status-pill online";
-      statusText.textContent = "Online";
-      const watcherLabels = Array.from(
-        new Set((res.state.watchers ?? []).map((w) => w.label || w.channel))
-      );
-      const lines: Array<[string, string]> = [
-        ["Daemon: ", `v${res.state.version} · ${res.state.sessions.length} session(s)`],
-        [
-          "Queue: ",
-          `${res.state.pendingCount} pending · ${res.state.acknowledgedCount} working`,
-        ],
-      ];
-      if (watcherLabels.length > 0) {
-        lines.push(["Agents: ", watcherLabels.join(", ")]);
-      }
-      if (offlineCount > 0) {
-        lines.push(["Offline: ", `${offlineCount} queued (ready to sync)`]);
-      }
-      renderBridgeDetails(lines);
+      bridgeConnected = true;
+      bridgeState = res.state;
+      liveCues = Array.isArray(res.state.cues) ? res.state.cues : [];
     } else {
-      statusPill.className = "status-pill offline";
-      statusText.textContent = "Solo";
-      detailsEl.textContent = "";
-      detailsEl.appendChild(document.createTextNode("Run "));
-      const cmdStrong = document.createElement("strong");
-      cmdStrong.textContent = "npx agentcue";
-      detailsEl.appendChild(cmdStrong);
-      detailsEl.appendChild(
-        document.createTextNode(
-          offlineCount > 0
-            ? ` to sync ${offlineCount} queued Cue(s).`
-            : " or connect via MCP. Offline solo queue & Copy work anytime."
-        )
-      );
+      bridgeConnected = false;
+      bridgeState = null;
+      liveCues = [];
     }
   } catch {
-    statusPill.className = "status-pill offline";
-    statusText.textContent = "Solo";
+    bridgeConnected = false;
+    bridgeState = null;
+    liveCues = [];
+  }
+  renderBridgeView();
+  renderNotesSection();
+}
+
+function subscribeLiveBridge() {
+  try {
+    const port = chrome.runtime.connect({ name: SSE_PORT_NAME });
+    port.onMessage.addListener((raw) => {
+      const msg = raw as SsePortMessage;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "sse:open") {
+        bridgeConnected = true;
+        renderBridgeView();
+      } else if (msg.type === "sse:error") {
+        bridgeConnected = false;
+        bridgeState = null;
+        liveCues = [];
+        renderBridgeView();
+        renderNotesSection();
+      } else if (msg.type === "sse:event") {
+        bridgeConnected = true;
+        const applied = applyServerEvent(
+          { serverState: bridgeState, submittedCues: liveCues },
+          msg.event
+        );
+        bridgeState = applied.snapshot.serverState;
+        liveCues = applied.snapshot.submittedCues;
+        renderBridgeView();
+        renderNotesSection();
+      }
+    });
+    void chrome.runtime.sendMessage({ type: "ext:check-sse" }).catch(() => {});
+  } catch {
+    // Fallback to one-shot bridge check
   }
 }
 
@@ -226,7 +407,7 @@ async function loadCurrentSettings() {
     currentAutoSyncOffline = settings.autoSyncOffline;
     originInput.value = settings.bridgeOrigin;
     tokenInput.value = settings.bridgeToken;
-    await checkBridgeStatus(settings.bridgeOrigin, settings.bridgeToken);
+    await refreshBridgeOnce(settings.bridgeOrigin, settings.bridgeToken);
   } catch {
     originInput.value = DEFAULT_EXTENSION_SETTINGS.bridgeOrigin;
     tokenInput.value = DEFAULT_EXTENSION_SETTINGS.bridgeToken;
@@ -238,13 +419,13 @@ async function persistOrigin() {
   const bridgeToken = normalizeBridgeToken(tokenInput.value);
   originInput.value = bridgeOrigin;
   tokenInput.value = bridgeToken;
+  const stored = await chrome.storage.local.get(STORAGE_SETTINGS_KEY);
+  const current = normalizeSettings(stored[STORAGE_SETTINGS_KEY]);
   await chrome.storage.local.set({
     [STORAGE_SETTINGS_KEY]: {
+      ...current,
       bridgeOrigin,
       bridgeToken,
-      enabled: currentEnabled,
-      showFloatingBar: currentShowFloatingBar,
-      autoSyncOffline: currentAutoSyncOffline,
     },
   });
   const prevLabel = saveBtn.textContent;
@@ -254,7 +435,7 @@ async function persistOrigin() {
     saveBtn.textContent = prevLabel;
     saveBtn.classList.remove("saved");
   }, 1100);
-  await checkBridgeStatus(bridgeOrigin, bridgeToken);
+  await refreshBridgeOnce(bridgeOrigin, bridgeToken);
 }
 
 toggleBtn.addEventListener("click", () => {
@@ -267,6 +448,27 @@ toggleBtn.addEventListener("click", () => {
     });
     if (res?.ok) window.close();
     else await loadTabState();
+  })();
+});
+
+toggleSiteSwitch.addEventListener("change", () => {
+  if (!currentPageOrigin) return;
+  const allowed = toggleSiteSwitch.checked;
+  toggleSiteSwitch.disabled = true;
+  void (async () => {
+    try {
+      const state = await chrome.runtime.sendMessage<TabStateResult>({
+        type: "ext:set-site-enabled",
+        origin: currentPageOrigin,
+        allowed,
+        tabId: currentTabId ?? undefined,
+        tabUrl: currentTabUrl,
+      });
+      if (state) renderTabState(state);
+      else await loadTabState();
+    } finally {
+      toggleSiteSwitch.disabled = false;
+    }
   })();
 });
 
@@ -350,4 +552,15 @@ resetBtn.addEventListener("click", () => {
   void persistOrigin();
 });
 
-void Promise.all([loadTabState(), loadCurrentSettings()]);
+chrome.storage?.onChanged?.addListener((changes, areaName) => {
+  if (areaName !== "local") return;
+  if (changes[STORAGE_DRAFTS_KEY]) void loadAllDrafts();
+  if (changes[STORAGE_OFFLINE_QUEUE_KEY]) {
+    const next = changes[STORAGE_OFFLINE_QUEUE_KEY].newValue;
+    offlineCount = Array.isArray(next) ? next.length : 0;
+    renderBridgeView();
+  }
+});
+
+subscribeLiveBridge();
+void Promise.all([loadTabState(), loadCurrentSettings(), loadAllDrafts()]);

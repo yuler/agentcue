@@ -1,10 +1,40 @@
 import type {
   CuePayload,
   DaemonState,
+  PinContext,
   ServerEvent,
   StoredCue,
 } from "../shared/types.ts";
 import type { FrameworkHints } from "./extract.ts";
+
+export interface PersistedDraftPin {
+  id: string;
+  relX: number;
+  relY: number;
+  note: string;
+  context: PinContext;
+}
+
+export interface PageDraftRecord {
+  pageKey: string;
+  pageUrl: string;
+  pageTitle: string;
+  pins: PersistedDraftPin[];
+  updatedAt: number;
+}
+
+export interface DraftStorageAdapter {
+  loadPageDraft: (pageKey: string) => Promise<PageDraftRecord | null>;
+  savePageDraft: (record: PageDraftRecord) => Promise<void>;
+  deletePageDraft: (pageKey: string) => Promise<void>;
+}
+
+export interface SiteActivationOption {
+  origin: string;
+  isLocalhost: boolean;
+  isAllowed: () => boolean;
+  setAllowed: (allowed: boolean) => Promise<boolean>;
+}
 
 export interface CueDispatchResult {
   ok: boolean;
@@ -22,7 +52,9 @@ export interface BridgeTransportHandlers {
 
 export interface BridgeTransport {
   sendCue: (payload: CuePayload) => Promise<CueDispatchResult>;
+  deleteCue?: (cueId: string) => Promise<{ ok: boolean; error?: string }>;
   subscribeEvents: (handlers: BridgeTransportHandlers) => () => void;
+  requestHealthCheck?: () => void;
   queueOfflineCue?: (
     payload: CuePayload
   ) => Promise<{ ok: boolean; queuedCount: number }>;
@@ -40,6 +72,8 @@ export interface MountOverlayOptions {
   resolveFrameworkHints?: (el: Element) => FrameworkHints | undefined;
   hideLauncherWhenIdle?: boolean;
   onActiveChange?: (active: boolean) => void;
+  draftStorage?: DraftStorageAdapter | null;
+  siteActivation?: SiteActivationOption;
 }
 
 export interface OverlayInstance {
@@ -47,6 +81,8 @@ export interface OverlayInstance {
   setActive: (next: boolean) => void;
   isActive: () => boolean;
   setHideLauncherWhenIdle: (next: boolean) => void;
+  handleUrlChange?: () => void;
+  syncSiteState?: () => void;
   destroy: () => void;
 }
 
@@ -126,6 +162,29 @@ export function createHttpBridgeTransport(
         cue: data.cue,
         error: data.error,
       };
+    },
+    async deleteCue(cueId: string): Promise<{ ok: boolean; error?: string }> {
+      const token = resolveToken();
+      const headers: Record<string, string> = {};
+      if (token) {
+        headers["X-Agentcue-Token"] = token;
+      }
+      try {
+        const res = await fetch(
+          `${resolveOrigin()}/api/cues/${encodeURIComponent(cueId)}`,
+          { method: "DELETE", headers }
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          error?: string;
+        };
+        return { ok: res.ok && Boolean(data.ok), error: data.error };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : "Network error",
+        };
+      }
     },
     subscribeEvents(handlers: BridgeTransportHandlers): () => void {
       const token = resolveToken();
