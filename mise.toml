@@ -51,6 +51,16 @@ description = "Run agentcue unit and server integration tests"
 depends = ["cli:build"]
 run = "bun test packages/agentcue"
 
+[tasks."cli:install"]
+description = "Build and install local agentcue CLI (dev version) to ~/.local/share/agentcue/cli-dev and link ~/.local/bin/agentcue"
+dir = "packages/agentcue"
+run = "bun scripts/install.mjs --local"
+
+[tasks."cli:install:prod"]
+description = "Install or switch to cached production agentcue CLI from npm (pass -- --update to refresh)"
+dir = "packages/agentcue"
+run = "bun scripts/install.mjs --production"
+
 [tasks."cli:clean"]
 description = "Remove agentcue build artifacts"
 dir = "packages/agentcue"

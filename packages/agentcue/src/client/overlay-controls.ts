@@ -165,3 +165,66 @@ export function focusAndScrollDraftPin(pin: ActivePin): void {
     }
   }
 }
+
+export async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function subscribeOverlayTransport(
+  transport: import("./transport.ts").BridgeTransport,
+  handlers: {
+    onOpen: () => void;
+    onEvent: (event: import("../shared/types.ts").ServerEvent) => void;
+    onError: () => void;
+    onOfflineCount: (count: number) => void;
+  }
+): () => void {
+  const unsubEvents = transport.subscribeEvents({
+    onOpen: handlers.onOpen,
+    onEvent: handlers.onEvent,
+    onError: handlers.onError,
+  });
+  let unsubOffline: (() => void) | null = null;
+  if (transport.getOfflineQueueCount) {
+    void transport.getOfflineQueueCount().then(handlers.onOfflineCount);
+  }
+  if (transport.subscribeOfflineQueue) {
+    unsubOffline = transport.subscribeOfflineQueue(handlers.onOfflineCount);
+  }
+  return () => {
+    unsubEvents();
+    unsubOffline?.();
+  };
+}
+
+export function applyStatusDom(
+  el: {
+    statusDot: HTMLSpanElement;
+    launcherDot: HTMLSpanElement;
+    statusLabel: HTMLSpanElement;
+    statusPill: HTMLButtonElement;
+    launcherText: HTMLSpanElement;
+    syncBtn: HTMLButtonElement;
+    sendBtn: HTMLButtonElement;
+  },
+  view: import("./feedback.ts").StatusView,
+  opts: { connected: boolean; offlineQueueCount: number; canSyncOffline: boolean }
+): void {
+  el.statusDot.className = view.dotClass;
+  el.launcherDot.className = view.dotClass;
+  el.statusLabel.textContent = view.label;
+  el.statusPill.setAttribute("data-tip", view.statusTip);
+  el.launcherText.textContent = view.compactText;
+  el.syncBtn.hidden = !(
+    opts.connected &&
+    opts.offlineQueueCount > 0 &&
+    opts.canSyncOffline
+  );
+  el.syncBtn.textContent = `Sync ${opts.offlineQueueCount}`;
+  el.sendBtn.classList.toggle("warn-agent", view.stage === "no-agent");
+}

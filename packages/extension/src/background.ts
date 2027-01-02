@@ -1,5 +1,6 @@
 // SSE hub lives in ./sse-hub.ts; offline queue in ./offline-queue.ts; drafts in ./draft-storage.ts; tab helpers in ./tab-controller.ts
-import { deletePageDraft, loadAllPageDrafts } from "./draft-storage.ts";
+import { isValidPageDraftRecord } from "../../agentcue/src/client/draft-store.ts";
+import { deletePageDraft, loadAllPageDrafts, savePageDraft } from "./draft-storage.ts";
 import {
   enqueueOfflineCue,
   loadOfflineQueue,
@@ -401,10 +402,35 @@ export function initBackground(): void {
       return true;
     }
 
-    if (msg.type === "ext:delete-page-draft") {
-      if (!isExtensionPageSender(sender)) {
+    if (msg.type === "ext:save-page-draft") {
+      if (!isAuthorizedTabSender(sender) || !isValidPageDraftRecord(msg.record)) {
         sendResponse({ ok: false });
         return false;
+      }
+      const requestedOrigin = extractSiteOrigin(msg.record.pageKey);
+      const senderOrigin = extractSiteOrigin(sender.tab?.url);
+      if (!requestedOrigin || requestedOrigin !== senderOrigin) {
+        sendResponse({ ok: false });
+        return false;
+      }
+      void savePageDraft(msg.record).then(() => sendResponse({ ok: true }));
+      return true;
+    }
+
+    if (msg.type === "ext:delete-page-draft") {
+      const fromExtPage = isExtensionPageSender(sender);
+      const fromTab = isAuthorizedTabSender(sender);
+      if (!fromExtPage && !fromTab) {
+        sendResponse({ ok: false });
+        return false;
+      }
+      if (fromTab) {
+        const requestedOrigin = extractSiteOrigin(msg.pageKey);
+        const senderOrigin = extractSiteOrigin(sender.tab?.url);
+        if (!requestedOrigin || requestedOrigin !== senderOrigin) {
+          sendResponse({ ok: false });
+          return false;
+        }
       }
       void deletePageDraft(msg.pageKey).then(() => sendResponse({ ok: true }));
       return true;

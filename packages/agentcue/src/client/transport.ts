@@ -27,6 +27,9 @@ export interface DraftStorageAdapter {
   loadPageDraft: (pageKey: string) => Promise<PageDraftRecord | null>;
   savePageDraft: (record: PageDraftRecord) => Promise<void>;
   deletePageDraft: (pageKey: string) => Promise<void>;
+  subscribeExternalChange?: (
+    listener: (pageKey: string, record: PageDraftRecord | null) => void
+  ) => () => void;
 }
 
 export interface SiteActivationOption {

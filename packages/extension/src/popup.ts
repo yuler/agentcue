@@ -203,9 +203,14 @@ function renderNotesSection() {
         await loadAllDrafts();
       },
       onDeleteCue: async (cueId) => {
-        await chrome.runtime.sendMessage({ type: "ext:delete-cue", cueId });
-        liveCues = liveCues.filter((c) => c.id !== cueId);
-        renderNotesSection();
+        const res = await chrome.runtime.sendMessage<{ ok?: boolean }>({
+          type: "ext:delete-cue",
+          cueId,
+        });
+        if (res?.ok) {
+          liveCues = liveCues.filter((c) => c.id !== cueId);
+          renderNotesSection();
+        }
       },
     }
   );

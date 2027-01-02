@@ -6,8 +6,11 @@ import type {
 } from "./transport.ts";
 
 export const LOCAL_DRAFTS_STORAGE_KEY = "agentcue:page-drafts:v1";
+export const LEGACY_DRAFT_PINS_STORAGE_KEY = "agentcue:draft-pins:v1";
 export const MAX_DRAFT_PAGES = 50;
 export const MAX_DRAFT_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+
+export type SimpleStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export function normalizePageKey(rawUrl: string): string {
   try {
@@ -21,17 +24,35 @@ export function normalizePageKey(rawUrl: string): string {
   return rawUrl.split(/[?#]/)[0] || rawUrl;
 }
 
+function isFiniteNum(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
 export function isValidPersistedPin(raw: unknown): raw is PersistedDraftPin {
   if (!raw || typeof raw !== "object") return false;
   const p = raw as Record<string, unknown>;
+  if (
+    typeof p.id !== "string" ||
+    p.id.trim().length === 0 ||
+    typeof p.note !== "string" ||
+    !isFiniteNum(p.relX) ||
+    !isFiniteNum(p.relY) ||
+    !p.context ||
+    typeof p.context !== "object"
+  ) {
+    return false;
+  }
+  const ctx = p.context as Record<string, unknown>;
+  if (typeof ctx.selector !== "string" || typeof ctx.tagName !== "string") {
+    return false;
+  }
+  const bb = ctx.boundingBox as Record<string, unknown> | undefined;
+  if (!bb || typeof bb !== "object") return false;
   return (
-    typeof p.id === "string" &&
-    p.id.length > 0 &&
-    typeof p.note === "string" &&
-    typeof p.relX === "number" &&
-    typeof p.relY === "number" &&
-    Boolean(p.context) &&
-    typeof p.context === "object"
+    isFiniteNum(bb.x) &&
+    isFiniteNum(bb.y) &&
+    isFiniteNum(bb.width) &&
+    isFiniteNum(bb.height)
   );
 }
 
@@ -42,7 +63,7 @@ export function isValidPageDraftRecord(raw: unknown): raw is PageDraftRecord {
     typeof rec.pageKey === "string" &&
     rec.pageKey.length > 0 &&
     typeof rec.pageUrl === "string" &&
-    typeof rec.updatedAt === "number" &&
+    isFiniteNum(rec.updatedAt) &&
     Array.isArray(rec.pins) &&
     rec.pins.some(isValidPersistedPin)
   );
@@ -102,6 +123,23 @@ export function serializeActivePins(
   return out;
 }
 
+export function mergeActivePins(
+  primary: ActivePin[],
+  secondary: ActivePin[]
+): ActivePin[] {
+  if (secondary.length === 0) return primary.slice();
+  if (primary.length === 0) return secondary.slice();
+  const seen = new Set(primary.map((p) => p.id));
+  const merged = primary.slice();
+  for (const pin of secondary) {
+    if (!seen.has(pin.id)) {
+      seen.add(pin.id);
+      merged.push(pin);
+    }
+  }
+  return merged;
+}
+
 export function tryResolvePinElement(selector: string): Element | null {
   if (!selector || typeof document === "undefined") return null;
   try {
@@ -128,32 +166,111 @@ export function rehydrateDraftPins(persisted: PersistedDraftPin[]): ActivePin[] 
     });
 }
 
-export function createLocalStorageDraftAdapter(): DraftStorageAdapter | null {
-  if (typeof localStorage === "undefined") return null;
-
-  const readMap = (): Record<string, PageDraftRecord> => {
-    try {
-      const raw = localStorage.getItem(LOCAL_DRAFTS_STORAGE_KEY);
-      if (!raw) return {};
-      const parsed = JSON.parse(raw) as Record<string, PageDraftRecord>;
-      if (!parsed || typeof parsed !== "object") return {};
-      return pruneDraftMap(parsed);
-    } catch {
-      return {};
+function migrateLegacyLocalDrafts(
+  storage: SimpleStorage,
+  existingMap: Record<string, PageDraftRecord>,
+  origin: string,
+  now: number
+): { map: Record<string, PageDraftRecord>; migrated: boolean } {
+  try {
+    const rawLegacy = storage.getItem(LEGACY_DRAFT_PINS_STORAGE_KEY);
+    if (!rawLegacy) return { map: existingMap, migrated: false };
+    const parsed = JSON.parse(rawLegacy) as unknown;
+    const nextMap: Record<string, PageDraftRecord> = { ...existingMap };
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const [pathname, entry] of Object.entries(
+        parsed as Record<string, unknown>
+      )) {
+        if (!entry || typeof entry !== "object") continue;
+        const typed = entry as { updatedAt?: unknown; pins?: unknown };
+        if (!isFiniteNum(typed.updatedAt) || !Array.isArray(typed.pins)) {
+          continue;
+        }
+        const cleanPins = typed.pins.filter(
+          (p): p is PersistedDraftPin =>
+            isValidPersistedPin(p) && p.note.trim().length > 0
+        );
+        if (cleanPins.length === 0) continue;
+        const normalizedPath = pathname.startsWith("/")
+          ? pathname
+          : `/${pathname}`;
+        const pageKey =
+          origin && origin !== "null"
+            ? `${origin}${normalizedPath}`
+            : normalizedPath;
+        if (!nextMap[pageKey]) {
+          nextMap[pageKey] = {
+            pageKey,
+            pageUrl: pageKey,
+            pageTitle: "",
+            pins: cleanPins,
+            updatedAt: typed.updatedAt,
+          };
+        }
+      }
     }
-  };
+    const pruned = pruneDraftMap(nextMap, { now });
+    storage.removeItem(LEGACY_DRAFT_PINS_STORAGE_KEY);
+    return { map: pruned, migrated: true };
+  } catch {
+    try {
+      storage.removeItem(LEGACY_DRAFT_PINS_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+    return { map: existingMap, migrated: false };
+  }
+}
+
+export function createLocalStorageDraftAdapter(options?: {
+  storage?: SimpleStorage;
+  origin?: string;
+  now?: () => number;
+}): DraftStorageAdapter | null {
+  const storage =
+    options?.storage ??
+    (typeof localStorage !== "undefined" ? localStorage : undefined);
+  if (!storage) return null;
+  const getOrigin = () =>
+    options?.origin ??
+    (typeof window !== "undefined" ? window.location.origin : "");
+  const getNow = options?.now ?? (() => Date.now());
 
   const writeMap = (map: Record<string, PageDraftRecord>) => {
     try {
-      const pruned = pruneDraftMap(map);
+      const pruned = pruneDraftMap(map, { now: getNow() });
       if (Object.keys(pruned).length === 0) {
-        localStorage.removeItem(LOCAL_DRAFTS_STORAGE_KEY);
+        storage.removeItem(LOCAL_DRAFTS_STORAGE_KEY);
       } else {
-        localStorage.setItem(LOCAL_DRAFTS_STORAGE_KEY, JSON.stringify(pruned));
+        storage.setItem(LOCAL_DRAFTS_STORAGE_KEY, JSON.stringify(pruned));
       }
     } catch {
       // Ignore storage quota or private-mode errors
     }
+  };
+
+  const readMap = (): Record<string, PageDraftRecord> => {
+    const now = getNow();
+    let current: Record<string, PageDraftRecord> = {};
+    try {
+      const raw = storage.getItem(LOCAL_DRAFTS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, PageDraftRecord>;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          current = pruneDraftMap(parsed, { now });
+        }
+      }
+    } catch {
+      current = {};
+    }
+    const { map, migrated } = migrateLegacyLocalDrafts(
+      storage,
+      current,
+      getOrigin(),
+      now
+    );
+    if (migrated) writeMap(map);
+    return map;
   };
 
   return {
@@ -176,13 +293,24 @@ export function createLocalStorageDraftAdapter(): DraftStorageAdapter | null {
         writeMap(map);
       }
     },
+    subscribeExternalChange(listener) {
+      if (typeof window === "undefined") return () => {};
+      const onStorage = (evt: StorageEvent) => {
+        if (evt.key !== LOCAL_DRAFTS_STORAGE_KEY && evt.key !== null) return;
+        const map = readMap();
+        const key = normalizePageKey(window.location.href);
+        listener(key, map[key] ?? null);
+      };
+      window.addEventListener("storage", onStorage);
+      return () => window.removeEventListener("storage", onStorage);
+    },
   };
 }
 
 /**
- * Observes SPA route changes (`popstate`, `history.pushState/replaceState`,
- * and Chromium Navigation API `currententrychange`). Returns a cleanup hook
- * plus an imperative `checkNow()` method for extension `tabs.onUpdated` relays.
+ * Observes SPA route changes (popstate, history.pushState/replaceState,
+ * and Chromium Navigation API currententrychange). Returns a cleanup hook
+ * plus an imperative checkNow() method for extension tabs.onUpdated relays.
  */
 export function createSpaRouteObserver(
   onPathChange: (nextPageKey: string, prevPageKey: string) => void
@@ -205,15 +333,19 @@ export function createSpaRouteObserver(
     () => window.removeEventListener("popstate", onPopState),
   ];
 
-  const nav = (window as unknown as {
-    navigation?: {
-      addEventListener?: (type: string, fn: () => void) => void;
-      removeEventListener?: (type: string, fn: () => void) => void;
-    };
-  }).navigation;
+  const nav = (
+    window as unknown as {
+      navigation?: {
+        addEventListener?: (type: string, fn: () => void) => void;
+        removeEventListener?: (type: string, fn: () => void) => void;
+      };
+    }
+  ).navigation;
   if (nav?.addEventListener && nav?.removeEventListener) {
     nav.addEventListener("currententrychange", checkNow);
-    cleanups.push(() => nav.removeEventListener?.("currententrychange", checkNow));
+    cleanups.push(() =>
+      nav.removeEventListener?.("currententrychange", checkNow)
+    );
   }
 
   if (typeof history !== "undefined") {
@@ -275,8 +407,18 @@ export interface DraftSyncController {
     pins: ActivePin[],
     liveDraft?: { pinId: string; note: string } | null
   ) => Promise<void>;
+  restorePinsToPage: (
+    pageKey: string,
+    pageUrl: string,
+    pageTitle: string,
+    restoredPins: ActivePin[]
+  ) => Promise<void>;
   checkUrlChange: () => void;
   dispose: () => void;
+}
+
+function fingerprintSerialized(pins: PersistedDraftPin[]): string {
+  return JSON.stringify(pins);
 }
 
 export function createDraftSyncController(opts: {
@@ -286,13 +428,33 @@ export function createDraftSyncController(opts: {
     pins: ActivePin[];
     liveDraft: { pinId: string; note: string } | null;
   };
+  onRouteChangeStart?: (nextPageKey: string, prevPageKey: string) => void;
   onRouteLoaded: (nextPageKey: string, loadedPins: ActivePin[]) => void;
+  onExternalSync?: (pageKey: string, loadedPins: ActivePin[]) => void;
 }): DraftSyncController {
   const { adapter } = opts;
   const debounceMs = opts.debounceMs ?? 280;
   let currentPageKey = normalizePageKey(window.location.href);
+  let currentPageUrl = window.location.href;
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingSave: {
+    key: string;
+    url: string;
+    title: string;
+    pins: ActivePin[];
+    liveDraft: { pinId: string; note: string } | null;
+  } | null = null;
   let loadSeq = 0;
+  let syncedKey: string | null = null;
+  let syncedFingerprint: string | null = null;
+
+  const clearPendingTimer = () => {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+    pendingSave = null;
+  };
 
   const persistForKey = async (
     pageKey: string,
@@ -303,6 +465,18 @@ export function createDraftSyncController(opts: {
   ) => {
     if (!adapter) return;
     const serialized = serializeActivePins(pins, liveDraft);
+    const fp = fingerprintSerialized(serialized);
+    if (
+      syncedKey === pageKey &&
+      syncedFingerprint !== null &&
+      fp === syncedFingerprint
+    ) {
+      return;
+    }
+    if (pageKey === currentPageKey) {
+      syncedKey = pageKey;
+      syncedFingerprint = fp;
+    }
     if (serialized.length === 0) {
       await adapter.deletePageDraft(pageKey);
     } else {
@@ -323,25 +497,47 @@ export function createDraftSyncController(opts: {
   };
 
   const routeObserver = createSpaRouteObserver((nextKey, prevKey) => {
-    if (saveTimer) {
-      clearTimeout(saveTimer);
-      saveTimer = null;
-    }
+    const prevUrl = currentPageUrl;
+    const prevTitle = document.title;
+    clearPendingTimer();
     const prevSnapshot = opts.onBeforeRouteLeave();
     void persistForKey(
       prevKey,
-      prevKey,
-      document.title,
+      prevUrl,
+      prevTitle,
       prevSnapshot.pins,
       prevSnapshot.liveDraft
     );
     currentPageKey = nextKey;
+    currentPageUrl = window.location.href;
+    syncedKey = null;
+    syncedFingerprint = null;
+    opts.onRouteChangeStart?.(nextKey, prevKey);
     const seq = ++loadSeq;
     void loadForKey(nextKey).then((loaded) => {
       if (seq !== loadSeq || currentPageKey !== nextKey) return;
+      syncedKey = nextKey;
+      syncedFingerprint = fingerprintSerialized(serializeActivePins(loaded));
       opts.onRouteLoaded(nextKey, loaded);
     });
   });
+
+  const unsubscribeExternal = adapter?.subscribeExternalChange?.(
+    (changedKey, record) => {
+      if (changedKey !== currentPageKey) return;
+      const incomingPins = record ? rehydrateDraftPins(record.pins) : [];
+      const incomingFp = fingerprintSerialized(
+        serializeActivePins(incomingPins)
+      );
+      if (syncedKey === currentPageKey && incomingFp === syncedFingerprint) {
+        return;
+      }
+      if (incomingPins.length === 0) clearPendingTimer();
+      syncedKey = currentPageKey;
+      syncedFingerprint = incomingFp;
+      opts.onExternalSync?.(currentPageKey, incomingPins);
+    }
+  );
 
   return {
     getPageKey: () => currentPageKey,
@@ -349,41 +545,78 @@ export function createDraftSyncController(opts: {
       const targetKey = currentPageKey;
       const seq = ++loadSeq;
       const loaded = await loadForKey(targetKey);
-      if (seq !== loadSeq) return [];
+      if (seq !== loadSeq || currentPageKey !== targetKey) return [];
+      syncedKey = targetKey;
+      syncedFingerprint = fingerprintSerialized(serializeActivePins(loaded));
       return loaded;
     },
     scheduleSave(pins, liveDraft) {
       if (!adapter) return;
-      if (saveTimer) clearTimeout(saveTimer);
-      const key = currentPageKey;
-      const url = window.location.href;
-      const title = document.title;
-      const snapPins = pins.slice();
-      const snapDraft = liveDraft ? { ...liveDraft } : null;
+      clearPendingTimer();
+      const snap = {
+        key: currentPageKey,
+        url: window.location.href,
+        title: document.title,
+        pins: pins.slice(),
+        liveDraft: liveDraft ? { ...liveDraft } : null,
+      };
+      pendingSave = snap;
       saveTimer = setTimeout(() => {
         saveTimer = null;
-        void persistForKey(key, url, title, snapPins, snapDraft);
+        pendingSave = null;
+        void persistForKey(
+          snap.key,
+          snap.url,
+          snap.title,
+          snap.pins,
+          snap.liveDraft
+        );
       }, debounceMs);
     },
     async saveNow(pins, liveDraft) {
-      if (saveTimer) {
-        clearTimeout(saveTimer);
-        saveTimer = null;
-      }
+      clearPendingTimer();
+      currentPageUrl = window.location.href;
       await persistForKey(
         currentPageKey,
-        window.location.href,
+        currentPageUrl,
         document.title,
         pins,
         liveDraft
       );
     },
+    async restorePinsToPage(pageKey, pageUrl, pageTitle, restoredPins) {
+      if (!adapter) return;
+      const incoming = serializeActivePins(restoredPins);
+      if (incoming.length === 0) return;
+      const existing = await adapter.loadPageDraft(pageKey);
+      const basePins = existing?.pins ?? [];
+      const seen = new Set(basePins.map((p) => p.id));
+      const merged = [
+        ...basePins,
+        ...incoming.filter((p) => !seen.has(p.id)),
+      ];
+      await adapter.savePageDraft({
+        pageKey,
+        pageUrl: existing?.pageUrl || pageUrl,
+        pageTitle: existing?.pageTitle || pageTitle,
+        pins: merged,
+        updatedAt: Date.now(),
+      });
+    },
     checkUrlChange: () => routeObserver.checkNow(),
     dispose() {
-      if (saveTimer) {
-        clearTimeout(saveTimer);
-        saveTimer = null;
+      const pending = pendingSave;
+      clearPendingTimer();
+      if (pending) {
+        void persistForKey(
+          pending.key,
+          pending.url,
+          pending.title,
+          pending.pins,
+          pending.liveDraft
+        );
       }
+      unsubscribeExternal?.();
       routeObserver.dispose();
     },
   };

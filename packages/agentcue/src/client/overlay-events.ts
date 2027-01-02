@@ -1,6 +1,9 @@
 import { createPinFromPoint, type ActivePin } from "./dom.ts";
 import type { FrameworkHints } from "./extract.ts";
-import { handleHoverWheelEvent, type HoverNavController } from "./hover-nav.ts";
+import {
+  bindPickPointerListeners,
+  type HoverNavController,
+} from "./hover-nav.ts";
 import { handleOverlayKeydown } from "./shortcuts.ts";
 
 export interface OverlayWindowBindings {
@@ -29,6 +32,7 @@ export interface OverlayWindowBindings {
   toggleMarkers: () => void;
   reposition: () => void;
   onFocusOrVisible: () => void;
+  onUnload?: () => void;
 }
 
 export function bindOverlayWindowEvents(b: OverlayWindowBindings): () => void {
@@ -46,94 +50,30 @@ export function bindOverlayWindowEvents(b: OverlayWindowBindings): () => void {
     );
   }
 
-  onWindow(
-    "mousemove",
-    (e) => {
-      if (
-        !b.isActive() ||
-        !b.isPickMode() ||
-        b.hasActivePin() ||
-        b.isDragging() ||
-        isOverlayEvent(e)
-      ) {
-        if (isOverlayEvent(e) || b.isDragging()) {
-          b.hoverNav.reset();
-          b.updateHoverBox(null);
-        }
-        return;
-      }
-      const raw = document.elementFromPoint(e.clientX, e.clientY);
-      const target =
-        raw === document.documentElement ? document.body || raw : raw;
-      const next = b.hoverNav.setFromPointer(
-        target && target !== b.host ? target : null
+  bindPickPointerListeners(onWindow, {
+    host: b.host,
+    hoverNav: b.hoverNav,
+    requireTrustedSend: b.requireTrustedSend,
+    isOverlayEvent,
+    isPicking: () => b.isActive() && b.isPickMode(),
+    hasActivePin: b.hasActivePin,
+    isDragging: b.isDragging,
+    getHoveredEl: b.getHoveredEl,
+    updateHoverBox: b.updateHoverBox,
+    onPickClick: (clientX, clientY, hit) => {
+      if (b.hasActivePin()) b.closePopover(true);
+      const newPin = createPinFromPoint(
+        clientX,
+        clientY,
+        b.host,
+        b.resolveFrameworkHints,
+        b.hoverNav.resolveForClick(hit)
       );
-      if (next !== b.getHoveredEl()) b.updateHoverBox(next);
+      b.hoverNav.reset();
+      if (!newPin) return;
+      b.onPinPicked(newPin);
     },
-    { passive: true }
-  );
-
-  for (const evtName of [
-    "pointerdown",
-    "mousedown",
-    "mouseup",
-    "click",
-  ] as const) {
-    onWindow(
-      evtName,
-      (e) => {
-        if (b.requireTrustedSend && !e.isTrusted) return;
-        if (
-          !b.isActive() ||
-          !b.isPickMode() ||
-          b.isDragging() ||
-          isOverlayEvent(e)
-        )
-          return;
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-        if (evtName !== "click") return;
-
-        if (b.hasActivePin()) b.closePopover(true);
-        const mouseEvt = e as MouseEvent;
-        const hitRaw = document.elementFromPoint(
-          mouseEvt.clientX,
-          mouseEvt.clientY
-        );
-        const hit =
-          hitRaw === document.documentElement ? document.body || hitRaw : hitRaw;
-        const newPin = createPinFromPoint(
-          mouseEvt.clientX,
-          mouseEvt.clientY,
-          b.host,
-          b.resolveFrameworkHints,
-          b.hoverNav.resolveForClick(hit && hit !== b.host ? hit : null)
-        );
-        b.hoverNav.reset();
-        if (!newPin) return;
-        b.onPinPicked(newPin);
-      },
-      { capture: true }
-    );
-  }
-
-  onWindow(
-    "wheel",
-    (e) =>
-      handleHoverWheelEvent(
-        e,
-        b.hoverNav,
-        () =>
-          b.isActive() &&
-          b.isPickMode() &&
-          !b.hasActivePin() &&
-          !b.isDragging() &&
-          !isOverlayEvent(e),
-        b.updateHoverBox
-      ),
-    { passive: false, capture: true }
-  );
+  });
 
   onWindow(
     "keydown",
@@ -177,6 +117,13 @@ export function bindOverlayWindowEvents(b: OverlayWindowBindings): () => void {
   };
   onWindow("scroll", scheduleReposition, { capture: true, passive: true });
   onWindow("resize", scheduleReposition, { passive: true });
+  onWindow("load", scheduleReposition, { once: true });
+
+  if (b.onUnload) {
+    const flush = b.onUnload;
+    onWindow("pagehide", flush);
+    onWindow("beforeunload", flush);
+  }
 
   const onVisibleOrFocus = () => {
     if (

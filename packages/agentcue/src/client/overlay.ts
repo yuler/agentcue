@@ -13,6 +13,7 @@ import { createChannelPicker } from "./channel-picker.ts";
 import {
   createDraftSyncController,
   createLocalStorageDraftAdapter,
+  mergeActivePins,
 } from "./draft-store.ts";
 import {
   computeStatusView,
@@ -22,9 +23,12 @@ import {
 import { createHoverNav } from "./hover-nav.ts";
 import { createNotesPanel } from "./notes-panel.ts";
 import {
+  applyStatusDom,
   buildDraftPinsFromCue,
+  copyToClipboard,
   focusAndScrollDraftPin,
   renderOverlayControls,
+  subscribeOverlayTransport,
 } from "./overlay-controls.ts";
 import { bindOverlayWindowEvents } from "./overlay-events.ts";
 import { bindPopoverInputEvents } from "./shortcuts.ts";
@@ -63,43 +67,11 @@ export function mountOverlay(
     options?.shadowMode ?? "open"
   );
   const {
-    host,
-    hoverBox,
-    hoverTag,
-    pinsLayer,
-    popover,
-    popNum,
-    popSel,
-    popDelete,
-    popInput,
-    popSave,
-    popSend,
-    launcherBtn,
-    launcherDot,
-    launcherText,
-    launcherCount,
-    capsuleWrap,
-    notesPanel: notesPanelEl,
-    undoToast,
-    notesBtn,
-    notesBtnCount,
-    dragGrip,
-    capsule,
-    statusPill,
-    statusDot,
-    statusLabel,
-    syncBtn,
-    pickBtn,
-    hideBtn,
-    copyBtn,
-    clearBtn,
-    sendBtn,
-    sendCount,
-    channelWrap,
-    channelPill,
-    channelDot,
-    channelLabel,
-    channelMenu,
+    host, hoverBox, hoverTag, pinsLayer, popover, popNum, popSel, popDelete,
+    popInput, popSave, popSend, launcherBtn, capsuleWrap,
+    notesPanel: notesPanelEl, undoToast, notesBtn, dragGrip, capsule,
+    statusPill, syncBtn, pickBtn, hideBtn, copyBtn, clearBtn, sendBtn,
+    channelWrap, channelPill, channelDot, channelLabel, channelMenu,
     collapseBtn,
   } = dom;
 
@@ -159,29 +131,41 @@ export function mountOverlay(
   const liveDraftSnapshot = () =>
     activePinId ? { pinId: activePinId, note: popInput.value } : null;
 
+  function applyLoadedDrafts(loaded: ActivePin[]) {
+    if (loaded.length === 0) return;
+    const hadLocal = pins.length > 0;
+    pins = mergeActivePins(loaded, pins);
+    if (hadLocal) void draftSync.saveNow(pins, liveDraftSnapshot());
+    renderPins();
+    renderStatus();
+  }
+
   const draftSync = createDraftSyncController({
     adapter: draftAdapter,
     onBeforeRouteLeave: () => ({
       pins: pins.slice(),
       liveDraft: liveDraftSnapshot(),
     }),
-    onRouteLoaded: (_nextKey, loaded) => {
+    onRouteChangeStart: () => {
       activePinId = null;
       popover.classList.remove("visible");
-      pins = loaded;
+      notesPanel.clearUndoToast();
+      pins = [];
+      renderPins();
+      renderStatus();
+    },
+    onRouteLoaded: (_nextKey, loaded) => applyLoadedDrafts(loaded),
+    onExternalSync: (_pageKey, incomingPins) => {
+      if (activePinId && !incomingPins.some((p) => p.id === activePinId)) {
+        activePinId = null;
+        popover.classList.remove("visible");
+      }
+      if (incomingPins.length === 0) notesPanel.clearUndoToast();
+      pins = incomingPins;
       renderPins();
       renderStatus();
     },
   });
-
-  async function writeClipboard(text: string): Promise<boolean> {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      return false;
-    }
-  }
 
   const notesPanel = createNotesPanel({
     panelEl: notesPanelEl,
@@ -210,7 +194,7 @@ export function mountOverlay(
       onForceSend: (e) => void dispatchCue(e, true),
       onDeleteCue: (cueId) => void deleteSubmittedCue(cueId),
       onReopenCue: (cue) => reopenCueAsDrafts(cue),
-      onCopyText: writeClipboard,
+      onCopyText: copyToClipboard,
       onOpenChange: () => renderControls(),
     },
   });
@@ -234,20 +218,15 @@ export function mountOverlay(
   }
 
   function renderStatus() {
-    const { dotClass, label, statusTip, compactText, stage } =
-      computeStatusView(connected, serverState, offlineQueueCount);
-    statusDot.className = dotClass;
-    launcherDot.className = dotClass;
-    statusLabel.textContent = label;
-    statusPill.setAttribute("data-tip", statusTip);
-    launcherText.textContent = compactText;
-    syncBtn.hidden = !(
-      connected &&
-      offlineQueueCount > 0 &&
-      transport.syncOfflineCues
+    applyStatusDom(
+      dom,
+      computeStatusView(connected, serverState, offlineQueueCount),
+      {
+        connected,
+        offlineQueueCount,
+        canSyncOffline: Boolean(transport.syncOfflineCues),
+      }
     );
-    syncBtn.textContent = `Sync ${offlineQueueCount}`;
-    sendBtn.classList.toggle("warn-agent", stage === "no-agent");
     channelPicker.update(connected, serverState?.watchers ?? []);
     renderControls();
     renderPanelSnapshot();
@@ -381,6 +360,7 @@ export function mountOverlay(
     if (activePinId) closePopover(true);
     if (pins.length === 0) return;
     const cleared = pins.slice();
+    const clearedPageKey = draftSync.getPageKey();
     activePinId = null;
     popover.classList.remove("visible");
     pins = [];
@@ -388,8 +368,9 @@ export function mountOverlay(
     void draftSync.saveNow(pins, null);
     renderPins();
     notesPanel.showUndoToast(cleared.length, () => {
-      pins = cleared;
-      void draftSync.saveNow(pins, null);
+      if (draftSync.getPageKey() !== clearedPageKey) return;
+      pins = mergeActivePins(cleared, pins);
+      void draftSync.saveNow(pins, liveDraftSnapshot());
       renderPins();
     });
   }
@@ -410,7 +391,7 @@ export function mountOverlay(
     const ready = gatherReadyPins();
     if (ready.length === 0) return;
     const md = formatCuePrompt(buildCuePayload(ready, projectRoot));
-    if (!(await writeClipboard(md))) return;
+    if (!(await copyToClipboard(md))) return;
     const defaultCopyTip = connected
       ? "Copy Markdown · C"
       : `Copy Markdown · C / ${modEnterLabel}`;
@@ -422,15 +403,27 @@ export function mountOverlay(
     else void copyMarkdown();
   }
 
-  function restoreFailedBatch(batch: ActivePin[], reason: string) {
+  function restoreFailedBatch(
+    batch: ActivePin[],
+    reason: string,
+    originPageKey: string,
+    originPageUrl: string,
+    originPageTitle: string
+  ) {
     feedback.cancelSendCollapse();
-    const existingIds = new Set(pins.map((p) => p.id));
-    for (const item of batch) {
-      if (!existingIds.has(item.id)) pins.push(item);
+    if (draftSync.getPageKey() === originPageKey) {
+      pins = mergeActivePins(pins, batch);
+      void draftSync.saveNow(pins, liveDraftSnapshot());
+      setActive(true);
+      renderPins();
+    } else {
+      void draftSync.restorePinsToPage(
+        originPageKey,
+        originPageUrl,
+        originPageTitle,
+        batch
+      );
     }
-    void draftSync.saveNow(pins, null);
-    setActive(true);
-    renderPins();
     feedback.setSendFeedback("error", `Failed · ${reason}`, 3200);
   }
 
@@ -464,6 +457,9 @@ export function mountOverlay(
       targetProjectRoot = resolved.projectRoot;
     }
 
+    const sentPageKey = draftSync.getPageKey();
+    const sentPageUrl = window.location.href;
+    const sentPageTitle = document.title;
     const payload = buildCuePayload(ready, targetProjectRoot, targetChannel);
     feedback.cancelSendCollapse();
     notesPanel.clearUndoToast();
@@ -479,7 +475,13 @@ export function mountOverlay(
     try {
       const data = await transport.sendCue(payload);
       if (!data.ok || !data.cueId) {
-        restoreFailedBatch(snapshot, data.error || `HTTP ${data.status}`);
+        restoreFailedBatch(
+          snapshot,
+          data.error || `HTTP ${data.status}`,
+          sentPageKey,
+          sentPageUrl,
+          sentPageTitle
+        );
         return;
       }
       if (data.cue) {
@@ -489,7 +491,10 @@ export function mountOverlay(
     } catch (err) {
       restoreFailedBatch(
         snapshot,
-        err instanceof Error ? err.message : "Network error"
+        err instanceof Error ? err.message : "Network error",
+        sentPageKey,
+        sentPageUrl,
+        sentPageTitle
       );
     }
   }
@@ -598,55 +603,37 @@ export function mountOverlay(
       if (active && pickMode && hoveredEl) updateHoverBox(hoveredEl);
     },
     onFocusOrVisible: () => transport.requestHealthCheck?.(),
+    onUnload: () => void draftSync.saveNow(pins, liveDraftSnapshot()),
   });
 
-  function connectSSE(): () => void {
-    return transport.subscribeEvents({
-      onOpen: () => {
-        connected = true;
-        renderStatus();
-      },
-      onEvent: (event: ServerEvent) => {
-        const res = applyServerEvent({ serverState, submittedCues }, event);
-        serverState = res.snapshot.serverState;
-        submittedCues = res.snapshot.submittedCues;
-        if (res.pinsChanged) renderPins();
-        if (res.statusChanged) renderStatus();
-        if (res.resolvedSummary) {
-          feedback.flashLauncherDone(res.resolvedSummary);
-        }
-      },
-      onError: () => {
-        connected = false;
-        renderStatus();
-      },
-    });
-  }
-
-  let unsubscribeOffline: (() => void) | null = null;
-  if (transport.getOfflineQueueCount) {
-    void transport.getOfflineQueueCount().then((count) => {
-      offlineQueueCount = count;
-      renderStatus();
-    });
-  }
-  if (transport.subscribeOfflineQueue) {
-    unsubscribeOffline = transport.subscribeOfflineQueue((count) => {
-      offlineQueueCount = count;
-      renderStatus();
-    });
-  }
-
-  void draftSync.loadCurrentPage().then((loaded) => {
-    if (loaded.length > 0 && pins.length === 0) {
-      pins = loaded;
-      renderPins();
-    }
-  });
+  void draftSync.loadCurrentPage().then((loaded) => applyLoadedDrafts(loaded));
 
   renderControls();
   renderStatus();
-  const unsubscribeEvents = connectSSE();
+  const unsubscribeTransport = subscribeOverlayTransport(transport, {
+    onOpen: () => {
+      connected = true;
+      renderStatus();
+    },
+    onEvent: (event: ServerEvent) => {
+      const res = applyServerEvent({ serverState, submittedCues }, event);
+      serverState = res.snapshot.serverState;
+      submittedCues = res.snapshot.submittedCues;
+      if (res.pinsChanged) renderPins();
+      if (res.statusChanged) renderStatus();
+      if (res.resolvedSummary) {
+        feedback.flashLauncherDone(res.resolvedSummary);
+      }
+    },
+    onError: () => {
+      connected = false;
+      renderStatus();
+    },
+    onOfflineCount: (count) => {
+      offlineQueueCount = count;
+      renderStatus();
+    },
+  });
   if (options?.startActive) setActive(true);
 
   return {
@@ -665,8 +652,7 @@ export function mountOverlay(
       draftSync.dispose();
       channelPicker.dispose();
       toolbarPosition.dispose();
-      unsubscribeEvents();
-      unsubscribeOffline?.();
+      unsubscribeTransport();
       unbindWindowEvents();
       const wasActive = active;
       active = false;

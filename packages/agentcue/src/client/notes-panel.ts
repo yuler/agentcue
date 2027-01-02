@@ -2,7 +2,7 @@
 import type { DaemonState, StoredCue } from "../shared/types.ts";
 import type { ActivePin } from "./dom.ts";
 import { normalizePageKey } from "./draft-store.ts";
-import type { StatusView } from "./feedback.ts";
+import { hasActiveWatchers, type StatusView } from "./feedback.ts";
 import { renderDraftList, renderSubmittedList } from "./notes-panel-lists.ts";
 import type { SiteActivationOption } from "./transport.ts";
 
@@ -226,7 +226,7 @@ export function createNotesPanel(opts: {
 
     if (diag.children.length > 0) panelEl.appendChild(diag);
 
-    if (showNoAgentConfirm && snap.statusView.stage === "no-agent") {
+    if (showNoAgentConfirm && snap.connected && !hasActiveWatchers(snap.serverState)) {
       const confirm = document.createElement("div");
       confirm.className = "notes-confirm";
       confirm.id = "noAgentConfirm";
@@ -409,7 +409,7 @@ export function createNotesPanel(opts: {
     toggle,
     render(snapshot: NotesPanelSnapshot) {
       lastSnapshot = snapshot;
-      if (snapshot.statusView.stage !== "no-agent") showNoAgentConfirm = false;
+      if (!snapshot.connected || hasActiveWatchers(snapshot.serverState)) showNoAgentConfirm = false;
       if (open) renderPanel();
     },
     showUndoToast,

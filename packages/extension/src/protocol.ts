@@ -95,6 +95,7 @@ export type RuntimeRequestMessage =
   | { type: "ext:sync-offline-cues" }
   | { type: "ext:check-bridge"; bridgeOrigin?: string; bridgeToken?: string }
   | { type: "ext:get-all-notes" }
+  | { type: "ext:save-page-draft"; record: PageDraftRecord }
   | { type: "ext:delete-page-draft"; pageKey: string }
   | { type: "ext:focus-or-open-url"; url: string };
 

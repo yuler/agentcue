@@ -2,11 +2,17 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { computeStatusView, hasActiveWatchers } from "../src/client/feedback.ts";
 import {
+  createDraftSyncController,
+  createLocalStorageDraftAdapter,
+  LEGACY_DRAFT_PINS_STORAGE_KEY,
+  LOCAL_DRAFTS_STORAGE_KEY,
   MAX_DRAFT_AGE_MS,
+  mergeActivePins,
   normalizePageKey,
   pruneDraftMap,
   rehydrateDraftPins,
   serializeActivePins,
+  type SimpleStorage,
 } from "../src/client/draft-store.ts";
 import type { DaemonState, PinContext } from "../src/shared/types.ts";
 import type { PageDraftRecord } from "../src/client/transport.ts";
@@ -177,5 +183,173 @@ describe("local draft persistence helpers", () => {
     assert.equal(rehydrated.length, 2);
     assert.equal(rehydrated[0].el, null);
     assert.equal(rehydrated[0].detached, true);
+  });
+});
+
+function createMemoryStorage(initial: Record<string, string> = {}): SimpleStorage & {
+  dump: () => Record<string, string>;
+} {
+  const data = new Map<string, string>(Object.entries(initial));
+  return {
+    getItem: (k) => data.get(k) ?? null,
+    setItem: (k, v) => {
+      data.set(k, v);
+    },
+    removeItem: (k) => {
+      data.delete(k);
+    },
+    dump: () => Object.fromEntries(data.entries()),
+  };
+}
+
+describe("unified draft persistence migration & cross-tab safeguards", () => {
+  it("migrates legacy #36 drafts from agentcue:draft-pins:v1 without clobbering existing v1 records", async () => {
+    const now = 1_700_000_000_000;
+    const storage = createMemoryStorage({
+      [LEGACY_DRAFT_PINS_STORAGE_KEY]: JSON.stringify({
+        "/legacy": {
+          updatedAt: now - 1000,
+          pins: [
+            {
+              id: "leg-1",
+              relX: 0.4,
+              relY: 0.6,
+              note: "Migrated note",
+              context: sampleContext,
+            },
+          ],
+          activePinId: "leg-1",
+        },
+        "/existing": {
+          updatedAt: now - 5000,
+          pins: [
+            {
+              id: "old-existing",
+              relX: 0.5,
+              relY: 0.5,
+              note: "Should not overwrite",
+              context: sampleContext,
+            },
+          ],
+        },
+      }),
+      [LOCAL_DRAFTS_STORAGE_KEY]: JSON.stringify({
+        "http://localhost:5173/existing": {
+          pageKey: "http://localhost:5173/existing",
+          pageUrl: "http://localhost:5173/existing",
+          pageTitle: "Existing",
+          updatedAt: now,
+          pins: [
+            {
+              id: "new-existing",
+              relX: 0.5,
+              relY: 0.5,
+              note: "Keep newer v1 note",
+              context: sampleContext,
+            },
+          ],
+        },
+      }),
+    });
+
+    const adapter = createLocalStorageDraftAdapter({
+      storage,
+      origin: "http://localhost:5173",
+      now: () => now,
+    })!;
+
+    const migrated = await adapter.loadPageDraft("http://localhost:5173/legacy");
+    assert.ok(migrated);
+    assert.equal(migrated.pins.length, 1);
+    assert.equal(migrated.pins[0].note, "Migrated note");
+
+    const existing = await adapter.loadPageDraft(
+      "http://localhost:5173/existing"
+    );
+    assert.ok(existing);
+    assert.equal(existing.pins[0].note, "Keep newer v1 note");
+
+    assert.equal(storage.getItem(LEGACY_DRAFT_PINS_STORAGE_KEY), null);
+  });
+
+  it("skips redundant writes when unchanged and flushes pending debounced saves on dispose", async () => {
+    const prevWin = (globalThis as Record<string, unknown>).window;
+    const prevDoc = (globalThis as Record<string, unknown>).document;
+    const listeners = new Map<string, Set<() => void>>();
+    (globalThis as Record<string, unknown>).window = {
+      location: { href: "http://localhost:5173/page-a", origin: "http://localhost:5173", pathname: "/page-a" },
+      addEventListener: (t: string, fn: () => void) => {
+        if (!listeners.has(t)) listeners.set(t, new Set());
+        listeners.get(t)!.add(fn);
+      },
+      removeEventListener: (t: string, fn: () => void) => {
+        listeners.get(t)?.delete(fn);
+      },
+    };
+    (globalThis as Record<string, unknown>).document = { title: "Page A" };
+
+    let saveCalls = 0;
+    let deleteCalls = 0;
+    const savedRecords: PageDraftRecord[] = [];
+    const adapter = {
+      async loadPageDraft() {
+        return {
+          pageKey: "http://localhost:5173/page-a",
+          pageUrl: "http://localhost:5173/page-a",
+          pageTitle: "Page A",
+          updatedAt: Date.now(),
+          pins: [
+            {
+              id: "p1",
+              relX: 0.5,
+              relY: 0.5,
+              note: "Restored",
+              context: sampleContext,
+            },
+          ],
+        };
+      },
+      async savePageDraft(rec: PageDraftRecord) {
+        saveCalls += 1;
+        savedRecords.push(rec);
+      },
+      async deletePageDraft() {
+        deleteCalls += 1;
+      },
+    };
+
+    try {
+      const ctrl = createDraftSyncController({
+        adapter,
+        debounceMs: 500,
+        onBeforeRouteLeave: () => ({ pins: [], liveDraft: null }),
+        onRouteLoaded: () => {},
+      });
+
+      const loaded = await ctrl.loadCurrentPage();
+      assert.equal(loaded.length, 1);
+
+      // Saving unchanged content must be a no-op (preserves cross-tab safety)
+      await ctrl.saveNow(loaded, null);
+      assert.equal(saveCalls, 0);
+      assert.equal(deleteCalls, 0);
+
+      // Schedule a debounced edit and immediately dispose -> must flush
+      ctrl.scheduleSave(loaded, { pinId: "p1", note: "Edited before unload" });
+      ctrl.dispose();
+      await new Promise((r) => setTimeout(r, 15));
+      assert.equal(saveCalls, 1);
+      assert.equal(savedRecords[0].pins[0].note, "Edited before unload");
+    } finally {
+      (globalThis as Record<string, unknown>).window = prevWin;
+      (globalThis as Record<string, unknown>).document = prevDoc;
+    }
+  });
+
+  it("merges active pins without duplicates", () => {
+    const a = { id: "1", el: null, relX: 0.5, relY: 0.5, note: "A", context: sampleContext };
+    const b = { id: "2", el: null, relX: 0.5, relY: 0.5, note: "B", context: sampleContext };
+    const merged = mergeActivePins([a], [a, b]);
+    assert.deepEqual(merged.map((p) => p.id), ["1", "2"]);
   });
 });

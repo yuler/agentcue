@@ -86,7 +86,30 @@ export function syncBadgeDom(
     }
   }
   pins.forEach((pin, idx) => {
-    if (pin.detached || !pin.el) return;
+    if (
+      (pin.detached || !pin.el || pin.el.isConnected === false) &&
+      pin.context.selector &&
+      typeof document !== "undefined"
+    ) {
+      try {
+        const found = document.querySelector(pin.context.selector);
+        if (found) {
+          pin.el = found;
+          pin.detached = false;
+        }
+      } catch {
+        // Ignore invalid selectors
+      }
+    }
+    if (pin.detached || !pin.el || pin.el.isConnected === false) {
+      const stale = badgeEls.get(pin.id);
+      if (stale) {
+        badgeEls.delete(pin.id);
+        stale.classList.add("removing");
+        setTimeout(() => stale.remove(), 170);
+      }
+      return;
+    }
     const { x, y } = pinCoords(pin);
     let badge = badgeEls.get(pin.id);
     if (!badge) {
@@ -235,16 +258,36 @@ export function isTypingInField(e: KeyboardEvent): boolean {
 }
 
 export function pinCoords(pin: ActivePin): { x: number; y: number } {
-  const rect = pin.el?.getBoundingClientRect();
-  if (!rect || (rect.width === 0 && rect.height === 0)) {
-    return {
-      x: clamp(pin.context.boundingBox.x + 16, 16, window.innerWidth - 16),
-      y: clamp(pin.context.boundingBox.y + 16, 16, window.innerHeight - 16),
-    };
+  if (
+    (!pin.el || pin.el.isConnected === false) &&
+    pin.context.selector &&
+    typeof document !== "undefined"
+  ) {
+    try {
+      const found = document.querySelector(pin.context.selector);
+      if (found) {
+        pin.el = found;
+        pin.detached = false;
+      }
+    } catch {
+      // Ignore invalid selectors
+    }
   }
+  if (pin.el) {
+    const rect = pin.el.getBoundingClientRect();
+    if (rect.width > 0 || rect.height > 0) {
+      return {
+        x: clamp(rect.left + rect.width * pin.relX, 14, window.innerWidth - 14),
+        y: clamp(rect.top + rect.height * pin.relY, 14, window.innerHeight - 14),
+      };
+    }
+  }
+  const bb = pin.context.boundingBox;
+  const fallbackX = bb.width > 0 ? bb.x + bb.width * pin.relX : bb.x + 16;
+  const fallbackY = bb.height > 0 ? bb.y + bb.height * pin.relY : bb.y + 16;
   return {
-    x: clamp(rect.left + rect.width * pin.relX, 14, window.innerWidth - 14),
-    y: clamp(rect.top + rect.height * pin.relY, 14, window.innerHeight - 14),
+    x: clamp(fallbackX, 16, window.innerWidth - 16),
+    y: clamp(fallbackY, 16, window.innerHeight - 16),
   };
 }
 
